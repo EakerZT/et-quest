@@ -1,7 +1,11 @@
 package xyz.eaker.etquesteditor.bridge;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -199,6 +203,7 @@ public final class RegistryQueryService {
 
         Map<String, JsonObject> seenItems = new LinkedHashMap<>();
         Map<String, JsonObject> seenFluids = new LinkedHashMap<>();
+        DynamicOps<JsonElement> ops = server.registryAccess().createSerializationContext(JsonOps.INSTANCE);
 
         for (int slot = 0; slot < inv.getContainerSize(); slot++) {
             ItemStack stack = inv.getItem(slot);
@@ -206,7 +211,18 @@ public final class RegistryQueryService {
 
             Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
             String idStr = itemId.toString();
-            JsonObject existing = seenItems.get(idStr);
+
+            JsonObject componentsJson = null;
+            DataComponentPatch patch = stack.getComponentsPatch();
+            if (!patch.isEmpty()) {
+                JsonElement encoded = DataComponentPatch.CODEC.encodeStart(ops, patch).result().orElse(null);
+                if (encoded != null && encoded.isJsonObject() && !encoded.getAsJsonObject().isEmpty()) {
+                    componentsJson = encoded.getAsJsonObject();
+                }
+            }
+
+            String dedupKey = componentsJson != null ? idStr + "|" + componentsJson : idStr;
+            JsonObject existing = seenItems.get(dedupKey);
             if (existing != null) {
                 existing.addProperty("count", existing.get("count").getAsInt() + stack.getCount());
             } else {
@@ -215,7 +231,10 @@ public final class RegistryQueryService {
                 obj.addProperty("name", stack.getHoverName().getString());
                 obj.addProperty("count", stack.getCount());
                 obj.addProperty("slot", slot);
-                seenItems.put(idStr, obj);
+                if (componentsJson != null) {
+                    obj.add("components", componentsJson);
+                }
+                seenItems.put(dedupKey, obj);
             }
 
             Identifier fluidId = bucketToFluid.get(stack.getItem());

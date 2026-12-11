@@ -2,6 +2,7 @@ export interface IconRef {
   item?: string;
   texture?: string;
   count?: number;
+  components?: Record<string, unknown>;
 }
 
 export type MatchComponentsMode = 'strict' | 'fuzzy' | 'ignore';
@@ -172,4 +173,5 @@ export interface RegistryEntry {
   id: string;
   namespace?: string;
   name?: string;
+  components?: Record<string, unknown>;
 }

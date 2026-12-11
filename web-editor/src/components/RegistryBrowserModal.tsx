@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Backpack, RefreshCw, Search, X } from 'lucide-react';
+import { Backpack, Clock, RefreshCw, Search, X } from 'lucide-react';
 import { api, type PlayerInventoryResponse } from '../api';
 import { t, type UiLang } from '../i18n';
 import type { RegistryEntry } from '../types';
@@ -7,11 +7,42 @@ import { McIcon } from './McIcon';
 
 export type RegistryKind = 'item' | 'fluid' | 'item_tag' | 'fluid_tag';
 
+interface RecentItemEntry {
+  id: string;
+  name?: string;
+  components?: Record<string, unknown>;
+}
+
+const MAX_RECENT_ITEMS = 20;
+let recentSelectedItems: RecentItemEntry[] = [];
+
+function hasComponents(components?: Record<string, unknown>): boolean {
+  return !!components && Object.keys(components).length > 0;
+}
+
+function itemDedupKey(id: string, components?: Record<string, unknown>): string {
+  return hasComponents(components) ? `${id}|${JSON.stringify(components)}` : id;
+}
+
+function recordRecentItem(entry: RecentItemEntry) {
+  if (!entry.id) return;
+  const key = itemDedupKey(entry.id, entry.components);
+  const normalized: RecentItemEntry = {
+    id: entry.id,
+    name: entry.name,
+    components: hasComponents(entry.components) ? entry.components : undefined,
+  };
+  recentSelectedItems = [
+    normalized,
+    ...recentSelectedItems.filter((r) => itemDedupKey(r.id, r.components) !== key),
+  ].slice(0, MAX_RECENT_ITEMS);
+}
+
 interface ModalProps {
   uiLang: UiLang;
   kind: RegistryKind;
   currentValue: string;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, components?: Record<string, unknown>) => void;
   onClose: () => void;
 }
 
@@ -21,7 +52,18 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [inventory, setInventory] = useState<PlayerInventoryResponse | null>(null);
+  const [recentItems, setRecentItems] = useState<RecentItemEntry[]>(() => [...recentSelectedItems]);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const handlePick = (id: string, name?: string, components?: Record<string, unknown>) => {
+    const cleanComponents = hasComponents(components) ? components : undefined;
+    if (kind === 'item' && id) {
+      recordRecentItem({ id, name, components: cleanComponents });
+      setRecentItems([...recentSelectedItems]);
+    }
+    onSelect(id, cleanComponents);
+    onClose();
+  };
 
   const loadInventory = useCallback(async () => {
     if (kind !== 'item' && kind !== 'fluid') return;
@@ -124,8 +166,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
             onKeyDown={(e) => {
               if (e.key === 'Escape') onClose();
               if (e.key === 'Enter' && entries.length > 0) {
-                onSelect(entries[0].id);
-                onClose();
+                handlePick(entries[0].id, entries[0].name, entries[0].components);
               }
             }}
           />
@@ -135,6 +176,51 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
         </div>
 
         <div className="modal-body">
+          {kind === 'item' && recentItems.length > 0 && (() => {
+            const qLower = query.trim().toLowerCase();
+            const filteredRecent = recentItems.filter(
+              (e) =>
+                !qLower ||
+                e.id.toLowerCase().includes(qLower) ||
+                (e.name ?? '').toLowerCase().includes(qLower)
+            );
+            if (filteredRecent.length === 0) return null;
+            return (
+              <div style={{ marginBottom: 14 }}>
+                <div className="section-title" style={{ marginBottom: 6 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Clock size={12} color="#a78bfa" />
+                    {uiLang === 'zh'
+                      ? `最近选过的物品 · ${filteredRecent.length}`
+                      : `Recently Selected · ${filteredRecent.length}`}
+                  </span>
+                </div>
+                <div className="jiv-grid">
+                  {filteredRecent.map((entry, idx) => {
+                    const comp = hasComponents(entry.components);
+                    const active = entry.id === currentValue;
+                    return (
+                      <button
+                        key={`recent-${idx}-${itemDedupKey(entry.id, entry.components)}`}
+                        type="button"
+                        className={`jiv-tile ${active ? 'active' : ''}`}
+                        style={{ borderColor: active ? '#60a5fa' : comp ? '#8b5cf6' : '#4b5563' }}
+                        title={`${entry.name ? entry.name + '\n' : ''}${entry.id}${comp ? '\n' + JSON.stringify(entry.components) : ''}`}
+                        onClick={() => handlePick(entry.id, entry.name, entry.components)}
+                      >
+                        <McIcon kind="item" id={entry.id} size={32} />
+                        <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
+                        <span className="jiv-tile-id">
+                          {comp ? (uiLang === 'zh' ? '含组件' : 'NBT') : entry.id}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {isVisualGrid && inventory && (() => {
             const rawList = kind === 'fluid' ? inventory.fluids : inventory.items;
             const qLower = query.trim().toLowerCase();
@@ -159,25 +245,24 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
                 </div>
                 {filtered.length > 0 ? (
                   <div className="jiv-grid">
-                    {filtered.map((entry) => {
+                    {filtered.map((entry, idx) => {
                       const active = entry.id === currentValue;
+                      const entryComponents = 'components' in entry ? entry.components : undefined;
+                      const comp = hasComponents(entryComponents);
                       const badge =
                         'count' in entry
-                          ? `×${entry.count}`
+                          ? `×${entry.count}${comp ? (uiLang === 'zh' ? ' · 组件' : ' · NBT') : ''}`
                           : 'amount' in entry
                             ? `${entry.amount}mB`
                             : '';
                       return (
                         <button
-                          key={`inv-${entry.id}`}
+                          key={`inv-${'slot' in entry ? entry.slot : idx}-${itemDedupKey(entry.id, entryComponents)}`}
                           type="button"
                           className={`jiv-tile ${active ? 'active' : ''}`}
-                          style={{ borderColor: active ? '#60a5fa' : '#3b5278' }}
-                          title={`${entry.name ? entry.name + '\n' : ''}${entry.id}`}
-                          onClick={() => {
-                            onSelect(entry.id);
-                            onClose();
-                          }}
+                          style={{ borderColor: active ? '#60a5fa' : comp ? '#8b5cf6' : '#3b5278' }}
+                          title={`${entry.name ? entry.name + '\n' : ''}${entry.id}${comp ? '\n' + JSON.stringify(entryComponents) : ''}`}
+                          onClick={() => handlePick(entry.id, entry.name, entryComponents)}
                         >
                           <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} size={32} />
                           <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
@@ -217,10 +302,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
                     type="button"
                     className={`jiv-tile ${active ? 'active' : ''}`}
                     title={`${entry.name ? entry.name + '\n' : ''}${entry.id}`}
-                    onClick={() => {
-                      onSelect(entry.id);
-                      onClose();
-                    }}
+                    onClick={() => handlePick(entry.id, entry.name, entry.components)}
                   >
                     <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} size={32} />
                     <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
@@ -236,10 +318,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
                   key={entry.id}
                   type="button"
                   className={`jiv-tag-row ${entry.id === currentValue ? 'active' : ''}`}
-                  onClick={() => {
-                    onSelect(entry.id);
-                    onClose();
-                  }}
+                  onClick={() => handlePick(entry.id, entry.name, undefined)}
                 >
                   <span>#{entry.id}</span>
                 </button>
@@ -263,7 +342,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
               <button
                 className="btn btn-sm"
                 onClick={() => {
-                  onSelect('');
+                  onSelect('', undefined);
                   onClose();
                 }}
               >
@@ -285,7 +364,7 @@ interface ButtonProps {
   kind: RegistryKind;
   value: string;
   placeholder?: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, components?: Record<string, unknown>) => void;
 }
 
 export function RegistryPickerButton({ uiLang, kind, value, placeholder, onChange }: ButtonProps) {

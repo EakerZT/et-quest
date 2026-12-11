@@ -45,7 +45,7 @@ export interface LangBundle {
 
 export interface PlayerInventoryResponse {
   player: string;
-  items: Array<RegistryEntry & { count: number; slot: number }>;
+  items: Array<RegistryEntry & { count: number; slot: number; components?: Record<string, unknown> }>;
   fluids: Array<RegistryEntry & { amount: number }>;
 }
 

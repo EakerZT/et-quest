@@ -30,6 +30,16 @@ interface Props {
 
 const ID_REGEX = /^[a-z0-9_.-]+$/;
 
+function generateShortId(existing: Set<string>): string {
+  for (let i = 0; i < 32; i++) {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    if (!existing.has(id)) return id;
+  }
+  return Math.random().toString(16).slice(2, 10);
+}
+
 export function ChapterGroupsModal({
   uiLang,
   packLocale,
@@ -69,7 +79,7 @@ export function ChapterGroupsModal({
 
   const [zh, setZh] = useState<Record<string, string>>({ ...zhCn });
   const [en, setEn] = useState<Record<string, string>>({ ...enUs });
-  const [newId, setNewId] = useState('');
+  const [newId, setNewId] = useState(() => generateShortId(new Set(groups.map((g) => g.id))));
   const [newTitle, setNewTitle] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -109,7 +119,9 @@ export function ChapterGroupsModal({
       return next;
     });
     setTopOrder((prev) => [...prev, { kind: 'group', id: cleanNewId }]);
-    setNewId('');
+    const nextExisting = new Set(groupMap.keys());
+    nextExisting.add(cleanNewId);
+    setNewId(generateShortId(nextExisting));
     setNewTitle('');
   };
 

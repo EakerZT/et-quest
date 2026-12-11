@@ -136,8 +136,35 @@ export function ChapterEditModal({
                 uiLang={uiLang}
                 kind="item"
                 value={draft.icon?.item ?? ''}
-                onChange={(item) => setDraft({ ...draft, icon: item ? { ...draft.icon, item } : undefined })}
+                onChange={(item, components) =>
+                  setDraft({
+                    ...draft,
+                    icon: item
+                      ? {
+                          ...draft.icon,
+                          item,
+                          components: components && Object.keys(components).length > 0 ? components : undefined,
+                        }
+                      : undefined,
+                  })
+                }
               />
+              {draft.icon?.components && Object.keys(draft.icon.components).length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+                  <span className="pill" title={JSON.stringify(draft.icon.components, null, 2)}>
+                    {uiLang === 'zh'
+                      ? `已附带 ${Object.keys(draft.icon.components).length} 项数据组件`
+                      : `${Object.keys(draft.icon.components).length} component(s)`}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setDraft({ ...draft, icon: draft.icon ? { ...draft.icon, components: undefined } : undefined })}
+                  >
+                    {uiLang === 'zh' ? '清除' : 'Clear'}
+                  </button>
+                </div>
+              )}
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
               <label>{uiLang === 'zh' ? '默认节点形状' : 'Default Quest Shape'}</label>

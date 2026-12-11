@@ -292,19 +292,21 @@ public final class QuestEditorHttpServer {
     private void handlePutPack(HttpExchange exchange) throws IOException {
         JsonObject body = readJsonBody(exchange).getAsJsonObject();
         Path root = QuestManager.getInstance().getQuestRootDir();
+        var registries = QuestManager.getInstance().registries();
+        var ops = QuestPackLoader.jsonOps(registries);
         if (body.has("config")) {
-            PackConfig cfg = PackConfig.CODEC.parse(JsonOps.INSTANCE, body.get("config")).getOrThrow();
-            QuestPackLoader.writeJson(root.resolve("pack.json"), PackConfig.CODEC, cfg);
+            PackConfig cfg = PackConfig.CODEC.parse(ops, body.get("config")).getOrThrow();
+            QuestPackLoader.writeJson(root.resolve("pack.json"), PackConfig.CODEC, cfg, registries);
         }
         if (body.has("chapter_groups")) {
-            List<ChapterGroup> groups = ChapterGroup.CODEC.listOf().parse(JsonOps.INSTANCE, body.get("chapter_groups")).getOrThrow();
-            QuestPackLoader.writeJson(root.resolve("chapter_groups.json"), ChapterGroup.File.CODEC, new ChapterGroup.File(groups));
+            List<ChapterGroup> groups = ChapterGroup.CODEC.listOf().parse(ops, body.get("chapter_groups")).getOrThrow();
+            QuestPackLoader.writeJson(root.resolve("chapter_groups.json"), ChapterGroup.File.CODEC, new ChapterGroup.File(groups), registries);
         }
         if (body.has("reward_tables")) {
-            List<RewardTable> tables = RewardTable.CODEC.listOf().parse(JsonOps.INSTANCE, body.get("reward_tables")).getOrThrow();
+            List<RewardTable> tables = RewardTable.CODEC.listOf().parse(ops, body.get("reward_tables")).getOrThrow();
             for (RewardTable table : tables) {
                 validateSafeFileId(table.id());
-                QuestPackLoader.writeJson(root.resolve("reward_tables").resolve(table.id() + ".json"), RewardTable.CODEC, table);
+                QuestPackLoader.writeJson(root.resolve("reward_tables").resolve(table.id() + ".json"), RewardTable.CODEC, table, registries);
             }
         }
         QuestPackLoader.LoadOutcome outcome = reloadAndBroadcast();
@@ -462,19 +464,20 @@ public final class QuestEditorHttpServer {
 
         // All validations passed -> commit to disk
         Path root = QuestManager.getInstance().getQuestRootDir();
-        QuestPackLoader.writeJson(root.resolve("pack.json"), PackConfig.CODEC, nextConfig);
-        QuestPackLoader.writeJson(root.resolve("chapter_groups.json"), ChapterGroup.File.CODEC, new ChapterGroup.File(nextGroups));
+        var registries = QuestManager.getInstance().registries();
+        QuestPackLoader.writeJson(root.resolve("pack.json"), PackConfig.CODEC, nextConfig, registries);
+        QuestPackLoader.writeJson(root.resolve("chapter_groups.json"), ChapterGroup.File.CODEC, new ChapterGroup.File(nextGroups), registries);
         for (String del : deletedTables) {
             Files.deleteIfExists(root.resolve("reward_tables").resolve(del + ".json"));
         }
         for (RewardTable t : nextTables.values()) {
-            QuestPackLoader.writeJson(root.resolve("reward_tables").resolve(t.id() + ".json"), RewardTable.CODEC, t);
+            QuestPackLoader.writeJson(root.resolve("reward_tables").resolve(t.id() + ".json"), RewardTable.CODEC, t, registries);
         }
         for (String del : deletedChapters) {
             Files.deleteIfExists(root.resolve("chapters").resolve(del + ".json"));
         }
         for (Chapter ch : nextChapters.values()) {
-            QuestPackLoader.writeJson(root.resolve("chapters").resolve(ch.id() + ".json"), Chapter.CODEC, ch);
+            QuestPackLoader.writeJson(root.resolve("chapters").resolve(ch.id() + ".json"), Chapter.CODEC, ch, registries);
         }
 
         QuestPackLoader.LoadOutcome outcome = reloadAndBroadcast();

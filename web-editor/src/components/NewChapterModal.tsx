@@ -11,11 +11,28 @@ interface Props {
   groups: ChapterGroup[];
   initialGroupId?: string;
   existingIds: Set<string>;
-  onCreate: (id: string, title: string, groupId: string, iconItem: string, defaultShape: string) => Promise<void>;
+  onCreate: (
+    id: string,
+    title: string,
+    groupId: string,
+    iconItem: string,
+    defaultShape: string,
+    iconComponents?: Record<string, unknown>
+  ) => Promise<void>;
   onClose: () => void;
 }
 
 const ID_REGEX = /^[a-z0-9_.-]+$/;
+
+function generateShortId(existing: Set<string>): string {
+  for (let i = 0; i < 32; i++) {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    if (!existing.has(id)) return id;
+  }
+  return Math.random().toString(16).slice(2, 10);
+}
 
 export function NewChapterModal({
   uiLang,
@@ -26,10 +43,11 @@ export function NewChapterModal({
   onCreate,
   onClose,
 }: Props) {
-  const [id, setId] = useState('');
+  const [id, setId] = useState(() => generateShortId(existingIds));
   const [title, setTitle] = useState('');
   const [groupId, setGroupId] = useState(initialGroupId !== undefined ? initialGroupId : (groups[0]?.id ?? ''));
   const [iconItem, setIconItem] = useState('minecraft:book');
+  const [iconComponents, setIconComponents] = useState<Record<string, unknown> | undefined>(undefined);
   const [defaultShape, setDefaultShape] = useState('');
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -53,7 +71,7 @@ export function NewChapterModal({
     if (error || !cleanId) return;
     setSaving(true);
     try {
-      await onCreate(cleanId, title.trim() || cleanId, groupId, iconItem, defaultShape);
+      await onCreate(cleanId, title.trim() || cleanId, groupId, iconItem, defaultShape, iconComponents);
       onClose();
     } finally {
       setSaving(false);
@@ -108,7 +126,10 @@ export function NewChapterModal({
                 uiLang={uiLang}
                 kind="item"
                 value={iconItem}
-                onChange={(val) => setIconItem(val || 'minecraft:book')}
+                onChange={(val, components) => {
+                  setIconItem(val || 'minecraft:book');
+                  setIconComponents(val && components && Object.keys(components).length > 0 ? components : undefined);
+                }}
               />
             </div>
             <div className="field" style={{ marginBottom: 0 }}>

@@ -9,7 +9,13 @@ interface Props {
   packLocale: 'zh_cn' | 'en_us';
   chapterId: string;
   existingIds: Set<string>;
-  onCreate: (fullId: string, localeTitle: string, iconItem: string, shape: string) => void;
+  onCreate: (
+    fullId: string,
+    localeTitle: string,
+    iconItem: string,
+    shape: string,
+    iconComponents?: Record<string, unknown>
+  ) => void;
   onClose: () => void;
 }
 
@@ -19,6 +25,7 @@ export function NewQuestModal({ uiLang, packLocale, chapterId, existingIds, onCr
   const [shortId, setShortId] = useState('');
   const [title, setTitle] = useState('');
   const [iconItem, setIconItem] = useState('minecraft:book');
+  const [iconComponents, setIconComponents] = useState<Record<string, unknown> | undefined>(undefined);
   const [shape, setShape] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -42,7 +49,7 @@ export function NewQuestModal({ uiLang, packLocale, chapterId, existingIds, onCr
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (error || !fullId) return;
-    onCreate(fullId, title.trim() || trimmed, iconItem, shape);
+    onCreate(fullId, title.trim() || trimmed, iconItem, shape, iconComponents);
     onClose();
   };
 
@@ -96,7 +103,10 @@ export function NewQuestModal({ uiLang, packLocale, chapterId, existingIds, onCr
                 uiLang={uiLang}
                 kind="item"
                 value={iconItem}
-                onChange={(val) => setIconItem(val || 'minecraft:book')}
+                onChange={(val, components) => {
+                  setIconItem(val || 'minecraft:book');
+                  setIconComponents(val && components && Object.keys(components).length > 0 ? components : undefined);
+                }}
               />
             </div>
             <div className="field" style={{ marginBottom: 0 }}>

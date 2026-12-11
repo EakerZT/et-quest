@@ -34,7 +34,11 @@ public final class QuestIconResolver {
         if (icon != null && icon.item().isPresent()) {
             Item item = BuiltInRegistries.ITEM.getValue(icon.item().get());
             if (item != null && item != Items.AIR) {
-                return new ItemStack(item, Math.max(1, icon.count()));
+                ItemStack stack = new ItemStack(item, Math.max(1, icon.count()));
+                if (icon.components() != null && !icon.components().isEmpty()) {
+                    stack.applyComponents(icon.components());
+                }
+                return stack;
             }
         }
         return ItemStack.EMPTY;

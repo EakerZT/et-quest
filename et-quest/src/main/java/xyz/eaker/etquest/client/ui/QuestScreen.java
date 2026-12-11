@@ -743,25 +743,27 @@ public final class QuestScreen extends ETScreen {
         if (entry.kind() == ResourceEntry.Kind.ITEM) {
             QuestResourceSlot slot = new QuestResourceSlot(
                     () -> QuestIconResolver.resolveItemEntryStack(entry),
-                    () -> QuestIconResolver.formatCompactCount(target),
+                    null,
                     () -> done
             );
-            String name = QuestIconResolver.resolveItemEntryStack(entry).getHoverName().getString();
             return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
                     slot,
-                    ETUI.label(name).color(0xFF1F1F1F).weight(1f),
+                    ETUI.label(() -> QuestIconResolver.resolveItemEntryStack(entry).getHoverName().getString())
+                            .color(0xFF1F1F1F)
+                            .weight(1f),
                     ETUI.label(progress + "/" + target).color(progressColor)
             );
         } else {
             QuestResourceSlot slot = new QuestResourceSlot(
                     () -> QuestIconResolver.resolveFluidEntryStack(entry),
-                    () -> QuestIconResolver.formatCompactCount(target),
+                    null,
                     () -> done
             );
-            String name = QuestIconResolver.resolveFluidEntryStack(entry).getHoverName().getString();
             return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
                     slot,
-                    ETUI.label(name).color(0xFF1F1F1F).weight(1f),
+                    ETUI.label(() -> QuestIconResolver.resolveFluidEntryStack(entry).getHoverName().getString())
+                            .color(0xFF1F1F1F)
+                            .weight(1f),
                     ETUI.label(progress + "/" + target + " mB").color(progressColor)
             );
         }
@@ -780,12 +782,15 @@ public final class QuestScreen extends ETScreen {
         if (reward instanceof ItemReward itemReward) {
             QuestResourceSlot slot = new QuestResourceSlot(
                     () -> QuestIconResolver.resolveItemRewardStack(itemReward),
-                    () -> Integer.toString(itemReward.item().count()),
+                    null,
                     () -> claimed
             );
+            int rewardCount = Math.max(1, itemReward.item().count());
+            String rewardLabel = QuestIconResolver.resolveItemRewardStack(itemReward).getHoverName().getString()
+                    + (rewardCount > 1 ? " ×" + rewardCount : "");
             return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
                     slot,
-                    ETUI.label(QuestIconResolver.resolveItemRewardStack(itemReward).getHoverName().getString())
+                    ETUI.label(rewardLabel)
                             .color(0xFF1F1F1F)
                             .weight(1f),
                     ETUI.richButton(Component.translatable("et_quest.ui.claim"))

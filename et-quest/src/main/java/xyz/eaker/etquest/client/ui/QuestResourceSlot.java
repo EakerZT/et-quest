@@ -76,15 +76,12 @@ public final class QuestResourceSlot extends UIElement implements IResourceHover
         canvas.drawSlotBackground(x, y, w, h);
 
         Object res = resourceSupplier.get();
-        String overlay = countOverlaySupplier != null ? countOverlaySupplier.get() : null;
         if (res instanceof ItemStack stack && !stack.isEmpty()) {
-            canvas.drawItem(stack, x + 2, y + 2, overlay);
+            // Pass empty string so neither custom count overlay nor vanilla stack count is drawn on the icon
+            canvas.drawItem(stack, x + 2, y + 2, "");
         } else if (res instanceof FluidStack fluid && !fluid.isEmpty()) {
             if (!canvas.drawFluid(fluid, x + 2, y + 2, w - 4, h - 4)) {
                 canvas.fillRect(x + 2, y + 2, w - 4, h - 4, 0xFF3377CC);
-            }
-            if (overlay != null && !overlay.isEmpty()) {
-                canvas.drawText(overlay, x + 2, y + h - 9, 0xFFFFFFFF, true);
             }
         }
 

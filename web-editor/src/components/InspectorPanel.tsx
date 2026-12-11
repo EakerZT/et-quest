@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { t, type UiLang } from '../i18n';
 import type {
@@ -207,8 +207,34 @@ export function InspectorPanel({
             kind="item"
             value={quest.icon?.item ?? ''}
             placeholder={t(uiLang, 'searchRegistry')}
-            onChange={(item) => update({ icon: item ? { ...quest.icon, item } : undefined })}
+            onChange={(item, components) =>
+              update({
+                icon: item
+                  ? {
+                      ...quest.icon,
+                      item,
+                      components: components && Object.keys(components).length > 0 ? components : undefined,
+                    }
+                  : undefined,
+              })
+            }
           />
+          {quest.icon?.components && Object.keys(quest.icon.components).length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+              <span className="pill" title={JSON.stringify(quest.icon.components, null, 2)}>
+                {uiLang === 'zh'
+                  ? `已附带 ${Object.keys(quest.icon.components).length} 项数据组件`
+                  : `${Object.keys(quest.icon.components).length} data component(s)`}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => update({ icon: quest.icon ? { ...quest.icon, components: undefined } : undefined })}
+              >
+                {uiLang === 'zh' ? '清除组件' : 'Clear'}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="field-row">
@@ -540,6 +566,15 @@ function ResourceEntryEditor({
   );
   const [compErr, setCompErr] = useState('');
 
+  const entryCompJson =
+    entry.components && Object.keys(entry.components).length > 0 ? JSON.stringify(entry.components, null, 2) : '';
+
+  useEffect(() => {
+    setCompText(entryCompJson);
+    setCompErr('');
+    if (entryCompJson) setCompOpen(true);
+  }, [entryCompJson]);
+
   const handleCompChange = (raw: string) => {
     setCompText(raw);
     if (!raw.trim()) {
@@ -617,9 +652,16 @@ function ResourceEntryEditor({
           kind={isItem ? (isTag ? 'item_tag' : 'item') : (isTag ? 'fluid_tag' : 'fluid')}
           value={isItem ? (isTag ? entry.tag ?? '' : entry.item ?? '') : (isTag ? entry.fluid_tag ?? '' : entry.fluid ?? '')}
           placeholder={t(uiLang, 'searchRegistry')}
-          onChange={(val) => {
+          onChange={(val, components) => {
             if (isItem) {
-              onChange({ ...entry, item: isTag ? undefined : val, tag: isTag ? val : undefined });
+              const nextComponents =
+                !isTag && components && Object.keys(components).length > 0 ? components : undefined;
+              onChange({
+                ...entry,
+                item: isTag ? undefined : val,
+                tag: isTag ? val : undefined,
+                components: isTag ? entry.components : nextComponents,
+              });
             } else {
               onChange({ ...entry, fluid: isTag ? undefined : val, fluid_tag: isTag ? val : undefined });
             }
@@ -747,6 +789,16 @@ function ItemRewardFields({
   );
   const [compErr, setCompErr] = useState('');
 
+  const rewardCompJson =
+    reward.item.components && Object.keys(reward.item.components).length > 0
+      ? JSON.stringify(reward.item.components, null, 2)
+      : '';
+
+  useEffect(() => {
+    setCompText(rewardCompJson);
+    setCompErr('');
+  }, [rewardCompJson]);
+
   const handleCompChange = (raw: string) => {
     setCompText(raw);
     if (!raw.trim()) {
@@ -776,7 +828,16 @@ function ItemRewardFields({
           kind="item"
           value={reward.item.id}
           placeholder={t(uiLang, 'searchRegistry')}
-          onChange={(id) => onChange({ ...reward, item: { ...reward.item, id } })}
+          onChange={(id, components) =>
+            onChange({
+              ...reward,
+              item: {
+                ...reward.item,
+                id,
+                components: components && Object.keys(components).length > 0 ? components : undefined,
+              },
+            })
+          }
         />
       </div>
       <div className="field-row">

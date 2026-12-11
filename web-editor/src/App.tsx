@@ -273,7 +273,8 @@ export function App() {
     fullId: string,
     localeTitle: string,
     iconItem: string,
-    shape: string
+    shape: string,
+    iconComponents?: Record<string, unknown>
   ) => {
     if (!chapter) return;
     const dotPrefix = `et_quest.${fullId.replace(/\//g, '.')}`;
@@ -283,7 +284,12 @@ export function App() {
       x: snapGrid((idx % 5) * 2.5),
       y: snapGrid(Math.floor(idx / 5) * 2.0),
       shape: shape || undefined,
-      icon: iconItem ? { item: iconItem } : undefined,
+      icon: iconItem
+        ? {
+            item: iconItem,
+            components: iconComponents && Object.keys(iconComponents).length > 0 ? iconComponents : undefined,
+          }
+        : undefined,
       title: `@${dotPrefix}.title`,
       dependencies: selectedQuestId ? [selectedQuestId] : [],
       task_groups: [],
@@ -374,7 +380,8 @@ export function App() {
     displayTitle: string,
     groupId: string,
     iconItem: string,
-    defaultShape: string
+    defaultShape: string,
+    iconComponents?: Record<string, unknown>
   ) => {
     const key = `et_quest.chapter.${id}.title`;
     const nextZh = packLocale === 'zh_cn' ? { ...zhCn, [key]: displayTitle } : zhCn;
@@ -384,7 +391,12 @@ export function App() {
       group: groupId,
       order_index: pack?.chapters.length ?? 0,
       title: `@${key}`,
-      icon: iconItem ? { item: iconItem } : undefined,
+      icon: iconItem
+        ? {
+            item: iconItem,
+            components: iconComponents && Object.keys(iconComponents).length > 0 ? iconComponents : undefined,
+          }
+        : undefined,
       default_quest_shape: defaultShape || undefined,
       quests: [],
     };
