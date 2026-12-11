@@ -53,7 +53,7 @@ function normalizeChapter(ch: Chapter): Chapter {
       x: typeof q.x === 'number' && Number.isFinite(q.x) ? q.x : 0,
       y: typeof q.y === 'number' && Number.isFinite(q.y) ? q.y : 0,
       dependencies: q.dependencies ?? [],
-      tasks: q.tasks ?? [],
+      task_groups: q.task_groups ?? [],
       rewards: q.rewards ?? [],
     })),
   };
@@ -286,7 +286,7 @@ export function App() {
       icon: iconItem ? { item: iconItem } : undefined,
       title: `@${dotPrefix}.title`,
       dependencies: selectedQuestId ? [selectedQuestId] : [],
-      tasks: [],
+      task_groups: [],
       rewards: [],
     };
     if (packLocale === 'zh_cn') {
@@ -347,9 +347,7 @@ export function App() {
             ...q,
             id: newId,
             title: rewriteRef(q.title),
-            subtitle: rewriteRef(q.subtitle),
             description: (q.description ?? []).map((line) => rewriteRef(line) ?? line),
-            tasks: q.tasks.map((task) => ({ ...task, title: rewriteRef(task.title) })),
           };
         }
         if (q.dependencies?.includes(oldId)) {
@@ -625,92 +623,81 @@ export function App() {
         <aside className="sidebar-left">
           <div className="section-title">
             <span>{t(uiLang, 'chapters')}</span>
+            <button
+              className="btn btn-sm"
+              style={{ padding: '1px 5px' }}
+              onClick={() => openNewChapterModal('')}
+              title={uiLang === 'zh' ? '新建顶级章节' : 'New Top-Level Chapter'}
+            >
+              <Plus size={11} />
+            </button>
           </div>
 
-          {/* Grouped chapters */}
-          {(pack?.chapter_groups ?? []).map((group) => {
-            const inGroup = (pack?.chapters ?? []).filter((ch) => ch.group === group.id);
-            return (
-              <div key={group.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div className="group-header">
-                  <span>▾ {resolveText(group.title) || group.id}</span>
-                  <button
-                    className="btn btn-sm"
-                    style={{ padding: '1px 5px' }}
-                    onClick={() => openNewChapterModal(group.id)}
-                    title={uiLang === 'zh' ? `在「${resolveText(group.title) || group.id}」下新建章节` : 'New Chapter in Group'}
-                  >
-                    <Plus size={11} />
-                  </button>
-                </div>
-                {inGroup.map((ch) => (
-                  <div key={ch.id} className={`chapter-row ${chapter?.id === ch.id ? 'active' : ''}`}>
-                    <button className="chapter-select-btn" onClick={() => loadPackAndChapter(ch.id)}>
-                      <span className="chapter-name">{resolveText(ch.title) || ch.id}</span>
-                      <span className="pill">{ch.quest_count}</span>
-                    </button>
-                    <button
-                      className="btn btn-sm chapter-edit-btn"
-                      onClick={() => openChapterEditor(ch.id)}
-                      title={uiLang === 'zh' ? '编辑章节' : 'Edit Chapter'}
-                    >
-                      <Settings2 size={11} />
-                    </button>
-                    <button
-                      className="btn btn-sm chapter-edit-btn"
-                      onClick={() => openNewQuestForChapter(ch.id)}
-                      title={t(uiLang, 'addQuest')}
-                    >
-                      <Plus size={11} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-
-          {/* Ungrouped / Orphaned chapters */}
+          {/* Unified interleaved sidebar: top-level chapters & chapter groups sorted by order_index */}
           {(() => {
-            const groupIds = new Set((pack?.chapter_groups ?? []).map((g) => g.id));
-            const ungrouped = (pack?.chapters ?? []).filter((ch) => !ch.group || !groupIds.has(ch.group));
-            if (ungrouped.length === 0) return null;
-            return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div className="group-header">
-                  <span>▾ {uiLang === 'zh' ? '孤立 / 未分组' : 'Orphaned / Ungrouped'}</span>
-                  <button
-                    className="btn btn-sm"
-                    style={{ padding: '1px 5px' }}
-                    onClick={() => openNewChapterModal('')}
-                    title={uiLang === 'zh' ? '新建未分组章节' : 'New Ungrouped Chapter'}
-                  >
-                    <Plus size={11} />
-                  </button>
-                </div>
-                {ungrouped.map((ch) => (
-                  <div key={ch.id} className={`chapter-row ${chapter?.id === ch.id ? 'active' : ''}`}>
-                    <button className="chapter-select-btn" onClick={() => loadPackAndChapter(ch.id)}>
-                      <span className="chapter-name">{resolveText(ch.title) || ch.id}</span>
-                      <span className="pill">{ch.quest_count}</span>
-                    </button>
+            const groups = pack?.chapter_groups ?? [];
+            const chapters = pack?.chapters ?? [];
+            const groupIds = new Set(groups.map((g) => g.id));
+            type Section =
+              | { kind: 'group'; order: number; key: string; group: (typeof groups)[number] }
+              | { kind: 'chapter'; order: number; key: string; ch: (typeof chapters)[number] };
+            const sections: Section[] = [];
+            for (const g of groups) {
+              sections.push({ kind: 'group', order: g.order_index ?? 0, key: `g:${g.id}`, group: g });
+            }
+            for (const ch of chapters) {
+              if (!ch.group || !groupIds.has(ch.group)) {
+                sections.push({ kind: 'chapter', order: ch.order_index ?? 0, key: `c:${ch.id}`, ch });
+              }
+            }
+            sections.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
+
+            const renderChapterRow = (ch: (typeof chapters)[number]) => (
+              <div key={ch.id} className={`chapter-row ${chapter?.id === ch.id ? 'active' : ''}`}>
+                <button className="chapter-select-btn" onClick={() => loadPackAndChapter(ch.id)}>
+                  <span className="chapter-name">{resolveText(ch.title) || ch.id}</span>
+                  <span className="pill">{ch.quest_count}</span>
+                </button>
+                <button
+                  className="btn btn-sm chapter-edit-btn"
+                  onClick={() => openChapterEditor(ch.id)}
+                  title={uiLang === 'zh' ? '编辑章节' : 'Edit Chapter'}
+                >
+                  <Settings2 size={11} />
+                </button>
+                <button
+                  className="btn btn-sm chapter-edit-btn"
+                  onClick={() => openNewQuestForChapter(ch.id)}
+                  title={t(uiLang, 'addQuest')}
+                >
+                  <Plus size={11} />
+                </button>
+              </div>
+            );
+
+            return sections.map((sec) => {
+              if (sec.kind === 'chapter') {
+                return renderChapterRow(sec.ch);
+              }
+              const group = sec.group;
+              const inGroup = chapters.filter((ch) => ch.group === group.id);
+              return (
+                <div key={group.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div className="group-header">
+                    <span>▾ {resolveText(group.title) || group.id}</span>
                     <button
-                      className="btn btn-sm chapter-edit-btn"
-                      onClick={() => openChapterEditor(ch.id)}
-                      title={uiLang === 'zh' ? '编辑章节' : 'Edit Chapter'}
-                    >
-                      <Settings2 size={11} />
-                    </button>
-                    <button
-                      className="btn btn-sm chapter-edit-btn"
-                      onClick={() => openNewQuestForChapter(ch.id)}
-                      title={t(uiLang, 'addQuest')}
+                      className="btn btn-sm"
+                      style={{ padding: '1px 5px' }}
+                      onClick={() => openNewChapterModal(group.id)}
+                      title={uiLang === 'zh' ? `在「${resolveText(group.title) || group.id}」下新建章节` : 'New Chapter in Group'}
                     >
                       <Plus size={11} />
                     </button>
                   </div>
-                ))}
-              </div>
-            );
+                  {inGroup.map(renderChapterRow)}
+                </div>
+              );
+            });
           })()}
         </aside>
 

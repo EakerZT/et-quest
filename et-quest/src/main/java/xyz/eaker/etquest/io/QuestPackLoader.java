@@ -39,7 +39,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -70,6 +73,7 @@ public final class QuestPackLoader {
         Path groupsFile = rootDir.resolve("chapter_groups.json");
         Path tablesDir = rootDir.resolve("reward_tables");
         Path chaptersDir = rootDir.resolve("chapters");
+        Path langDir = rootDir.resolve("lang");
 
         DynamicOps<JsonElement> ops = jsonOps(registries);
         MessageDigest digest = sha256();
@@ -96,9 +100,20 @@ public final class QuestPackLoader {
             }
         }
 
+        Map<String, Map<String, String>> translations = new LinkedHashMap<>();
+        if (Files.isDirectory(langDir)) {
+            Codec<Map<String, String>> mapCodec = Codec.unboundedMap(Codec.STRING, Codec.STRING);
+            for (Path file : listJsonFiles(langDir)) {
+                String fileName = file.getFileName().toString();
+                String locale = fileName.substring(0, fileName.length() - ".json".length()).toLowerCase(Locale.ROOT);
+                Map<String, String> entries = readJson(file, mapCodec, ops, digest);
+                translations.put(locale, entries);
+            }
+        }
+
         QuestValidationResult validation = QuestGraphValidator.validate(groups, rewardTables, chapters);
         String hash = HexFormat.of().formatHex(digest.digest());
-        QuestPackSnapshot snapshot = new QuestPackSnapshot(config, groups, rewardTables, chapters, hash);
+        QuestPackSnapshot snapshot = new QuestPackSnapshot(config, groups, rewardTables, chapters, hash, translations);
         return new LoadOutcome(snapshot, validation);
     }
 

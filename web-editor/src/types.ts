@@ -4,42 +4,55 @@ export interface IconRef {
   count?: number;
 }
 
-export interface ItemTask {
-  id: string;
-  type: 'et_quest:item';
-  title?: string;
-  ingredient: { item?: string; tag?: string };
-  count?: number;
-  consume_items?: boolean;
-  only_from_crafting?: boolean;
-  match_components?: 'strict' | 'fuzzy' | 'ignore';
-  optional_task?: boolean;
-}
+export type MatchComponentsMode = 'strict' | 'fuzzy' | 'ignore';
 
-export interface FluidTask {
-  id: string;
-  type: 'et_quest:fluid';
-  title?: string;
+export interface ResourceEntry {
+  kind: 'item' | 'fluid';
+  item?: string;
+  tag?: string;
   fluid?: string;
   fluid_tag?: string;
-  amount?: number;
-  consume_fluid?: boolean;
-  optional_task?: boolean;
+  components?: Record<string, unknown>;
+  count?: number;
+  match_components?: MatchComponentsMode;
 }
 
-export interface CheckmarkTask {
+export interface CheckTaskGroup {
   id: string;
-  type: 'et_quest:checkmark';
-  title?: string;
-  optional_task?: boolean;
+  type: 'et_quest:check';
+  text?: string;
+  optional?: boolean;
 }
 
-export type QuestTask = ItemTask | FluidTask | CheckmarkTask;
+export interface ItemTaskGroup {
+  id: string;
+  type: 'et_quest:item';
+  entries: ResourceEntry[];
+  consume?: boolean;
+  optional?: boolean;
+}
+
+export interface DimensionTaskGroup {
+  id: string;
+  type: 'et_quest:dimension';
+  dimension: string;
+  optional?: boolean;
+}
+
+export interface BiomeTaskGroup {
+  id: string;
+  type: 'et_quest:biome';
+  biome?: string;
+  biome_tag?: string;
+  optional?: boolean;
+}
+
+export type TaskGroup = CheckTaskGroup | ItemTaskGroup | DimensionTaskGroup | BiomeTaskGroup;
 
 export interface ItemReward {
   id?: string;
   type: 'et_quest:item';
-  item: { id: string; count?: number };
+  item: { id: string; count?: number; components?: Record<string, unknown> };
   random_bonus?: number;
   team_reward?: boolean;
   auto_claim?: 'default' | 'disabled' | 'enabled' | 'no_toast';
@@ -76,12 +89,10 @@ export interface Quest {
   icon?: IconRef;
   icon_scale?: number;
   title?: string;
-  subtitle?: string;
   description?: string[];
   dependencies: string[];
   dependency_requirement?: 'all_completed' | 'one_completed' | 'all_started' | 'one_started';
   min_required_dependencies?: number;
-  min_required_tasks?: number;
   hide_until_deps_complete?: boolean;
   hide_until_deps_visible?: boolean;
   hide_dependency_lines?: boolean;
@@ -92,7 +103,7 @@ export interface Quest {
   progression_mode?: 'default' | 'linear' | 'flexible';
   disable_toast?: boolean;
   hide_text_until_complete?: boolean;
-  tasks: QuestTask[];
+  task_groups: TaskGroup[];
   rewards: QuestReward[];
 }
 
@@ -101,12 +112,10 @@ export interface Chapter {
   group?: string;
   order_index?: number;
   title?: string;
-  subtitle?: string[];
   icon?: IconRef;
   default_quest_shape?: string;
   default_hide_dependency_lines?: boolean;
   always_invisible?: boolean;
-  consume_items?: boolean;
   auto_pin?: boolean;
   images?: unknown[];
   quest_links?: unknown[];
@@ -118,6 +127,7 @@ export interface ChapterSummary {
   group: string;
   order_index: number;
   title: string;
+  icon?: IconRef;
   quest_count: number;
 }
 
@@ -127,10 +137,20 @@ export interface ChapterGroup {
   order_index: number;
 }
 
+export interface RewardTable {
+  id: string;
+  title?: string;
+  icon?: IconRef;
+  empty_weight?: number;
+  loot_size?: number;
+  use_title?: boolean;
+  rewards: Array<{ weight: number; reward: QuestReward }>;
+}
+
 export interface PackSummary {
   config: Record<string, unknown>;
   chapter_groups: ChapterGroup[];
-  reward_tables: Array<{ id: string; title?: string }>;
+  reward_tables: RewardTable[];
   chapters: ChapterSummary[];
   pack_hash: string;
 }
@@ -150,6 +170,6 @@ export interface ValidationResponse {
 
 export interface RegistryEntry {
   id: string;
-  name?: string;
   namespace?: string;
+  name?: string;
 }

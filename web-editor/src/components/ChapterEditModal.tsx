@@ -175,14 +175,6 @@ export function ChapterEditModal({
             <label className="checkbox-label">
               <input
                 type="checkbox"
-                checked={!!draft.consume_items}
-                onChange={(e) => setDraft({ ...draft, consume_items: e.target.checked })}
-              />
-              {uiLang === 'zh' ? '默认消耗物品' : 'Consume items'}
-            </label>
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
                 checked={!!draft.auto_pin}
                 onChange={(e) => setDraft({ ...draft, auto_pin: e.target.checked })}
               />

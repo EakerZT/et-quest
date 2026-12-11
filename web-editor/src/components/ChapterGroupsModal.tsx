@@ -9,6 +9,8 @@ export interface ChapterOrderUpdate {
   order_index: number;
 }
 
+type TopLevelEntry = { kind: 'group'; id: string } | { kind: 'chapter'; id: string };
+
 interface Props {
   uiLang: UiLang;
   packLocale: 'zh_cn' | 'en_us';
@@ -39,12 +41,32 @@ export function ChapterGroupsModal({
   onSave,
   onClose,
 }: Props) {
-  const [list, setList] = useState<ChapterGroup[]>(() =>
-    [...groups].sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
-  );
+  const [groupMap, setGroupMap] = useState<Map<string, ChapterGroup>>(() => {
+    const m = new Map<string, ChapterGroup>();
+    for (const g of groups) m.set(g.id, { ...g });
+    return m;
+  });
+
   const [chapterList, setChapterList] = useState<ChapterSummary[]>(() =>
     [...chapters].sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
   );
+
+  // Unified top-level ordering interleaving chapter groups and top-level (ungrouped) chapters
+  const [topOrder, setTopOrder] = useState<TopLevelEntry[]>(() => {
+    const validIds = new Set(groups.map((g) => g.id));
+    const items: Array<{ order: number; key: string; entry: TopLevelEntry }> = [];
+    for (const g of groups) {
+      items.push({ order: g.order_index ?? 0, key: `g:${g.id}`, entry: { kind: 'group', id: g.id } });
+    }
+    for (const c of chapters) {
+      if (!c.group || !validIds.has(c.group)) {
+        items.push({ order: c.order_index ?? 0, key: `c:${c.id}`, entry: { kind: 'chapter', id: c.id } });
+      }
+    }
+    items.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
+    return items.map((x) => x.entry);
+  });
+
   const [zh, setZh] = useState<Record<string, string>>({ ...zhCn });
   const [en, setEn] = useState<Record<string, string>>({ ...enUs });
   const [newId, setNewId] = useState('');
@@ -60,14 +82,18 @@ export function ChapterGroupsModal({
     }
   };
 
-  const validGroupIds = new Set(list.map((g) => g.id));
+  const allGroups = topOrder
+    .filter((e) => e.kind === 'group')
+    .map((e) => groupMap.get(e.id)!)
+    .filter(Boolean);
+  const validGroupIds = new Set(groupMap.keys());
 
   const cleanNewId = newId.trim().toLowerCase();
   let newIdError = '';
   if (cleanNewId) {
     if (!ID_REGEX.test(cleanNewId)) {
       newIdError = uiLang === 'zh' ? '仅允许小写字母、数字、_、-、.' : 'Invalid group ID';
-    } else if (list.some((g) => g.id === cleanNewId)) {
+    } else if (groupMap.has(cleanNewId)) {
       newIdError = uiLang === 'zh' ? '该章节组 ID 已存在' : 'Group ID already exists';
     }
   }
@@ -77,35 +103,50 @@ export function ChapterGroupsModal({
     if (!cleanNewId || newIdError) return;
     const key = `et_quest.group.${cleanNewId}.title`;
     setActiveEntry(key, newTitle.trim() || cleanNewId);
-    setList((prev) => [...prev, { id: cleanNewId, title: `@${key}`, order_index: prev.length }]);
+    setGroupMap((prev) => {
+      const next = new Map(prev);
+      next.set(cleanNewId, { id: cleanNewId, title: `@${key}`, order_index: topOrder.length });
+      return next;
+    });
+    setTopOrder((prev) => [...prev, { kind: 'group', id: cleanNewId }]);
     setNewId('');
     setNewTitle('');
   };
 
-  const moveGroup = (idx: number, delta: -1 | 1) => {
+  const moveTopEntry = (idx: number, delta: -1 | 1) => {
     const target = idx + delta;
-    if (target < 0 || target >= list.length) return;
-    setList((prev) => {
+    if (target < 0 || target >= topOrder.length) return;
+    setTopOrder((prev) => {
       const copy = [...prev];
       const [item] = copy.splice(idx, 1);
       copy.splice(target, 0, item);
-      return copy.map((g, i) => ({ ...g, order_index: i }));
+      return copy;
     });
   };
 
-  const removeGroup = (idx: number) => {
-    const removedId = list[idx]?.id;
-    setList((prev) => prev.filter((_, i) => i !== idx).map((g, i) => ({ ...g, order_index: i })));
-    if (removedId) {
-      // Move chapters from deleted group to ungrouped ("")
-      setChapterList((prev) => prev.map((c) => (c.group === removedId ? { ...c, group: '' } : c)));
-    }
+  const removeGroup = (groupId: string) => {
+    const promoted = chapterList.filter((c) => c.group === groupId).map((c) => c.id);
+    setGroupMap((prev) => {
+      const next = new Map(prev);
+      next.delete(groupId);
+      return next;
+    });
+    setChapterList((prev) => prev.map((c) => (c.group === groupId ? { ...c, group: '' } : c)));
+    setTopOrder((prev) => {
+      const next: TopLevelEntry[] = [];
+      for (const e of prev) {
+        if (e.kind === 'group' && e.id === groupId) {
+          for (const cid of promoted) next.push({ kind: 'chapter', id: cid });
+        } else {
+          next.push(e);
+        }
+      }
+      return next;
+    });
   };
 
-  const moveChapterInBucket = (bucketGroup: string | null, chapterId: string, delta: -1 | 1) => {
-    const bucket = chapterList.filter((c) =>
-      bucketGroup === null ? !c.group || !validGroupIds.has(c.group) : c.group === bucketGroup
-    );
+  const moveChapterInGroup = (groupId: string, chapterId: string, delta: -1 | 1) => {
+    const bucket = chapterList.filter((c) => c.group === groupId);
     const idx = bucket.findIndex((c) => c.id === chapterId);
     const target = idx + delta;
     if (idx < 0 || target < 0 || target >= bucket.length) return;
@@ -125,25 +166,51 @@ export function ChapterGroupsModal({
   };
 
   const reassignChapterGroup = (chapterId: string, nextGroup: string) => {
-    const targetCount = chapterList.filter((c) =>
-      nextGroup === '' ? !c.group || !validGroupIds.has(c.group) : c.group === nextGroup
-    ).length;
-    setChapterList((prev) =>
-      prev.map((c) => (c.id === chapterId ? { ...c, group: nextGroup, order_index: targetCount } : c))
-    );
+    const wasTopLevel = !chapterList.find((c) => c.id === chapterId)?.group
+      || !validGroupIds.has(chapterList.find((c) => c.id === chapterId)!.group);
+
+    if (nextGroup === '') {
+      // Promote to top-level chapter
+      setChapterList((prev) => prev.map((c) => (c.id === chapterId ? { ...c, group: '' } : c)));
+      if (!wasTopLevel) {
+        setTopOrder((prev) => [...prev, { kind: 'chapter', id: chapterId }]);
+      }
+    } else {
+      // Assign into target group
+      const targetCount = chapterList.filter((c) => c.group === nextGroup).length;
+      setChapterList((prev) =>
+        prev.map((c) => (c.id === chapterId ? { ...c, group: nextGroup, order_index: targetCount } : c))
+      );
+      if (wasTopLevel) {
+        setTopOrder((prev) => prev.filter((e) => !(e.kind === 'chapter' && e.id === chapterId)));
+      }
+    }
   };
 
   const handleSave = async () => {
     setSaving(true);
     try {
-      const normalizedGroups = list.map((g, i) => ({ ...g, order_index: i }));
+      const normalizedGroups: ChapterGroup[] = [];
+      const topChapterOrder = new Map<string, number>();
+
+      topOrder.forEach((entry, idx) => {
+        if (entry.kind === 'group') {
+          const g = groupMap.get(entry.id);
+          if (g) normalizedGroups.push({ ...g, order_index: idx });
+        } else {
+          topChapterOrder.set(entry.id, idx);
+        }
+      });
+
       const origById = new Map(chapters.map((c) => [c.id, c]));
       const updates: ChapterOrderUpdate[] = [];
       for (const ch of chapterList) {
         const normalizedGroup = ch.group && validGroupIds.has(ch.group) ? ch.group : '';
+        const finalOrder =
+          normalizedGroup === '' ? (topChapterOrder.get(ch.id) ?? ch.order_index) : ch.order_index;
         const orig = origById.get(ch.id);
-        if (!orig || orig.group !== normalizedGroup || orig.order_index !== ch.order_index) {
-          updates.push({ id: ch.id, group: normalizedGroup, order_index: ch.order_index });
+        if (!orig || orig.group !== normalizedGroup || orig.order_index !== finalOrder) {
+          updates.push({ id: ch.id, group: normalizedGroup, order_index: finalOrder });
         }
       }
       await onSave(normalizedGroups, zh, en, updates);
@@ -153,9 +220,7 @@ export function ChapterGroupsModal({
     }
   };
 
-  const orphanedChapters = chapterList.filter((c) => !c.group || !validGroupIds.has(c.group));
-
-  const renderChapterBucket = (bucketGroup: string | null, items: ChapterSummary[]) => {
+  const renderGroupChapters = (groupId: string, items: ChapterSummary[]) => {
     if (items.length === 0) {
       return (
         <div style={{ fontSize: 11, color: 'var(--muted)', padding: '2px 4px' }}>
@@ -183,12 +248,12 @@ export function ChapterGroupsModal({
               <span style={{ fontSize: 10, color: 'var(--muted)' }}>({ch.id})</span>
             </span>
             <select
-              style={{ width: 125, padding: '3px 6px', fontSize: 11 }}
-              value={ch.group && validGroupIds.has(ch.group) ? ch.group : ''}
+              style={{ width: 130, padding: '3px 6px', fontSize: 11 }}
+              value={groupId}
               onChange={(e) => reassignChapterGroup(ch.id, e.target.value)}
             >
-              <option value="">{uiLang === 'zh' ? '(孤立/未分组)' : '(Ungrouped)'}</option>
-              {list.map((g) => (
+              <option value="">{uiLang === 'zh' ? '(顶级 / 无分组)' : '(Top-Level)'}</option>
+              {allGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.id}
                 </option>
@@ -196,14 +261,14 @@ export function ChapterGroupsModal({
             </select>
             <button
               className="btn btn-sm"
-              onClick={() => moveChapterInBucket(bucketGroup, ch.id, -1)}
+              onClick={() => moveChapterInGroup(groupId, ch.id, -1)}
               disabled={idx === 0}
             >
               <ArrowUp size={11} />
             </button>
             <button
               className="btn btn-sm"
-              onClick={() => moveChapterInBucket(bucketGroup, ch.id, 1)}
+              onClick={() => moveChapterInGroup(groupId, ch.id, 1)}
               disabled={idx === items.length - 1}
             >
               <ArrowDown size={11} />
@@ -216,10 +281,10 @@ export function ChapterGroupsModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ width: 'min(660px, 95vw)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel" style={{ width: 'min(680px, 95vw)' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <strong>
-            {uiLang === 'zh' ? '章节组与章节排序管理' : 'Chapter Groups & Ordering'}{' '}
+            {uiLang === 'zh' ? '章节组与顶级章节排序管理' : 'Chapter Groups & Top-Level Ordering'}{' '}
             <span className="pill">{packLocale}</span>
           </strong>
           <button className="btn btn-sm" onClick={onClose}>
@@ -228,7 +293,6 @@ export function ChapterGroupsModal({
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {/* Inline create form: ID + Title together */}
           <form className="card" onSubmit={handleAddGroup}>
             <div className="card-header">
               <span>{uiLang === 'zh' ? '新增章节组' : 'Add Chapter Group'}</span>
@@ -258,25 +322,79 @@ export function ChapterGroupsModal({
             {newIdError && <span style={{ color: '#fca5a5', fontSize: 11 }}>{newIdError}</span>}
           </form>
 
-          {/* Existing groups + their ordered chapters */}
-          {list.map((group, idx) => {
+          {/* Unified top-level list: chapter groups AND top-level (orphaned) chapters can be freely reordered together */}
+          {topOrder.map((entry, idx) => {
+            if (entry.kind === 'chapter') {
+              const ch = chapterList.find((c) => c.id === entry.id);
+              if (!ch) return null;
+              return (
+                <div
+                  key={`c:${ch.id}`}
+                  className="card"
+                  style={{ borderStyle: 'dashed', borderColor: '#525b70', padding: '8px 10px' }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="pill">{uiLang === 'zh' ? '顶级章节' : 'Top Chapter'}</span>
+                    <span style={{ flex: 1, fontSize: 12, fontWeight: 500 }}>
+                      {resolveText(ch.title) || ch.id}{' '}
+                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>({ch.id})</span>
+                    </span>
+                    <select
+                      style={{ width: 130, padding: '3px 6px', fontSize: 11 }}
+                      value=""
+                      onChange={(e) => reassignChapterGroup(ch.id, e.target.value)}
+                    >
+                      <option value="">{uiLang === 'zh' ? '(顶级 / 无分组)' : '(Top-Level)'}</option>
+                      {allGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.id}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="btn btn-sm" onClick={() => moveTopEntry(idx, -1)} disabled={idx === 0}>
+                      <ArrowUp size={11} />
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => moveTopEntry(idx, 1)}
+                      disabled={idx === topOrder.length - 1}
+                    >
+                      <ArrowDown size={11} />
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            const group = groupMap.get(entry.id);
+            if (!group) return null;
             const langKey = group.title?.startsWith('@')
               ? group.title.slice(1)
               : `et_quest.group.${group.id}.title`;
             const isDerived = group.title?.startsWith('@');
             const groupChapters = chapterList.filter((c) => c.group === group.id);
+
             return (
-              <div key={group.id} className="card">
+              <div key={`g:${group.id}`} className="card">
                 <div className="card-header">
-                  <span style={{ fontFamily: 'ui-monospace, monospace' }}>{group.id}</span>
+                  <span>
+                    <span className="pill" style={{ marginRight: 6 }}>
+                      {uiLang === 'zh' ? '章节组' : 'Group'}
+                    </span>
+                    <span style={{ fontFamily: 'ui-monospace, monospace' }}>{group.id}</span>
+                  </span>
                   <div style={{ display: 'flex', gap: 4 }}>
-                    <button className="btn btn-sm" onClick={() => moveGroup(idx, -1)} disabled={idx === 0}>
+                    <button className="btn btn-sm" onClick={() => moveTopEntry(idx, -1)} disabled={idx === 0}>
                       <ArrowUp size={11} />
                     </button>
-                    <button className="btn btn-sm" onClick={() => moveGroup(idx, 1)} disabled={idx === list.length - 1}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => moveTopEntry(idx, 1)}
+                      disabled={idx === topOrder.length - 1}
+                    >
                       <ArrowDown size={11} />
                     </button>
-                    <button className="btn btn-danger btn-sm" onClick={() => removeGroup(idx)}>
+                    <button className="btn btn-danger btn-sm" onClick={() => removeGroup(group.id)}>
                       <Trash2 size={11} />
                     </button>
                   </div>
@@ -291,38 +409,28 @@ export function ChapterGroupsModal({
                     onChange={(e) => {
                       const val = e.target.value;
                       if (!isDerived) {
-                        setList((prev) =>
-                          prev.map((g, i) => (i === idx ? { ...g, title: `@${langKey}` } : g))
-                        );
+                        setGroupMap((prev) => {
+                          const next = new Map(prev);
+                          next.set(group.id, { ...group, title: `@${langKey}` });
+                          return next;
+                        });
                       }
                       setActiveEntry(langKey, val);
                     }}
                   />
                 </div>
 
-                {renderChapterBucket(group.id, groupChapters)}
+                {renderGroupChapters(group.id, groupChapters)}
               </div>
             );
           })}
-
-          {/* Explicit Orphaned / Ungrouped Chapters Section */}
-          <div className="card" style={{ borderStyle: 'dashed', borderColor: '#525b70' }}>
-            <div className="card-header">
-              <span>
-                {uiLang === 'zh'
-                  ? `孤立 / 未分组章节 (${orphanedChapters.length})`
-                  : `Orphaned / Ungrouped Chapters (${orphanedChapters.length})`}
-              </span>
-            </div>
-            {renderChapterBucket(null, orphanedChapters)}
-          </div>
         </div>
 
         <div className="modal-footer">
           <span style={{ fontSize: 11, color: 'var(--muted)' }}>
             {uiLang === 'zh'
-              ? '可直接调整组顺序、组内章节顺序及归属分组'
-              : 'Reorder groups, chapters, and reassign orphaned chapters here'}
+              ? '顶级章节与章节组可自由混排上下调整顺序'
+              : 'Top-level chapters and chapter groups share a unified order'}
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
             <button className="btn" onClick={onClose}>

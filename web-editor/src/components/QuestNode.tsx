@@ -23,9 +23,13 @@ export const QUEST_SHAPES = [
 
 function pickQuestIconItem(quest: Quest): string | undefined {
   if (quest.icon?.item) return quest.icon.item;
-  for (const task of quest.tasks ?? []) {
-    if (task.type === 'et_quest:item' && task.ingredient?.item) {
-      return task.ingredient.item;
+  for (const group of quest.task_groups ?? []) {
+    if (group.type === 'et_quest:item') {
+      for (const entry of group.entries ?? []) {
+        if (entry.kind === 'item' && entry.item) {
+          return entry.item;
+        }
+      }
     }
   }
   for (const reward of quest.rewards ?? []) {
