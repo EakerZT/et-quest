@@ -28,3 +28,5 @@ web-editor/dist/
 .DS_Store
 Thumbs.db
 .openidea
+/et-quest-editor/src/main/resources/web
+*/src/test/

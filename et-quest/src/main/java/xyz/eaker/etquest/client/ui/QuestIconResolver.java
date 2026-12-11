@@ -1,9 +1,9 @@
 package xyz.eaker.etquest.client.ui;
 
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -15,16 +15,16 @@ import xyz.eaker.etquest.model.IconRef;
 import xyz.eaker.etquest.model.Quest;
 import xyz.eaker.etquest.reward.ItemReward;
 import xyz.eaker.etquest.reward.QuestReward;
-import xyz.eaker.etquest.task.FluidTask;
-import xyz.eaker.etquest.task.ItemTask;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Resolves quest icons, tasks, and rewards into live {@link ItemStack} / {@link FluidStack}
- * instances for rendering and JIV hover integration (with 1-second tag cycling).
+ * Resolves quest icons, {@link ResourceEntry} items/fluids (with {@link DataComponentPatch}),
+ * and rewards into live {@link ItemStack} / {@link FluidStack} instances for rendering and JIV.
  */
 public final class QuestIconResolver {
     private QuestIconResolver() {
@@ -45,11 +45,15 @@ public final class QuestIconResolver {
         if (!explicit.isEmpty()) {
             return explicit;
         }
-        for (QuestTask task : quest.tasks()) {
-            if (task instanceof ItemTask itemTask) {
-                ItemStack stack = resolveItemTaskStack(itemTask);
-                if (!stack.isEmpty()) {
-                    return stack;
+        for (TaskGroup group : quest.taskGroups()) {
+            if (group instanceof ItemTaskGroup itemGroup) {
+                for (ResourceEntry entry : itemGroup.entries()) {
+                    if (entry.kind() == ResourceEntry.Kind.ITEM) {
+                        ItemStack stack = resolveItemEntryStack(entry);
+                        if (!stack.isEmpty()) {
+                            return stack;
+                        }
+                    }
                 }
             }
         }
@@ -64,22 +68,34 @@ public final class QuestIconResolver {
         return new ItemStack(Items.BOOK);
     }
 
-    public static List<ItemStack> resolveItemTaskCandidates(ItemTask task) {
-        int displayCount = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, task.count()));
-        if (task.ingredient().item().isPresent()) {
-            Item item = BuiltInRegistries.ITEM.getValue(task.ingredient().item().get());
+    public static List<ItemStack> resolveItemEntryCandidates(ResourceEntry entry) {
+        if (entry.kind() != ResourceEntry.Kind.ITEM) {
+            return List.of();
+        }
+        int displayCount = (int) Math.min(Integer.MAX_VALUE, entry.requiredAmount());
+        DataComponentPatch patch = entry.components();
+        if (entry.item().isPresent()) {
+            Item item = BuiltInRegistries.ITEM.getValue(entry.item().get());
             if (item != null && item != Items.AIR) {
-                return List.of(new ItemStack(item, displayCount));
+                ItemStack stack = new ItemStack(item, displayCount);
+                if (patch != null && !patch.isEmpty()) {
+                    stack.applyComponents(patch);
+                }
+                return List.of(stack);
             }
             return List.of();
         }
-        if (task.ingredient().tag().isPresent()) {
-            TagKey<Item> tagKey = TagKey.create(Registries.ITEM, task.ingredient().tag().get());
+        if (entry.tag().isPresent()) {
+            TagKey<Item> tagKey = TagKey.create(Registries.ITEM, entry.tag().get());
             List<ItemStack> list = new ArrayList<>();
             BuiltInRegistries.ITEM.getTagOrEmpty(tagKey).forEach(holder -> {
                 Item item = holder.value();
                 if (item != Items.AIR) {
-                    list.add(new ItemStack(item, displayCount));
+                    ItemStack stack = new ItemStack(item, displayCount);
+                    if (patch != null && !patch.isEmpty()) {
+                        stack.applyComponents(patch);
+                    }
+                    list.add(stack);
                 }
             });
             return list;
@@ -87,8 +103,8 @@ public final class QuestIconResolver {
         return List.of();
     }
 
-    public static ItemStack resolveItemTaskStack(ItemTask task) {
-        List<ItemStack> candidates = resolveItemTaskCandidates(task);
+    public static ItemStack resolveItemEntryStack(ResourceEntry entry) {
+        List<ItemStack> candidates = resolveItemEntryCandidates(entry);
         if (candidates.isEmpty()) {
             return ItemStack.EMPTY;
         }
@@ -96,22 +112,34 @@ public final class QuestIconResolver {
         return candidates.get(idx);
     }
 
-    public static List<FluidStack> resolveFluidTaskCandidates(FluidTask task) {
-        int displayAmount = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, task.amount()));
-        if (task.fluid().isPresent()) {
-            Fluid fluid = BuiltInRegistries.FLUID.getValue(task.fluid().get());
+    public static List<FluidStack> resolveFluidEntryCandidates(ResourceEntry entry) {
+        if (entry.kind() != ResourceEntry.Kind.FLUID) {
+            return List.of();
+        }
+        int displayAmount = (int) Math.min(Integer.MAX_VALUE, entry.requiredAmount());
+        DataComponentPatch patch = entry.components();
+        if (entry.fluid().isPresent()) {
+            Fluid fluid = BuiltInRegistries.FLUID.getValue(entry.fluid().get());
             if (fluid != null && fluid != Fluids.EMPTY) {
-                return List.of(new FluidStack(fluid, displayAmount));
+                FluidStack stack = new FluidStack(fluid, displayAmount);
+                if (patch != null && !patch.isEmpty()) {
+                    stack.applyComponents(patch);
+                }
+                return List.of(stack);
             }
             return List.of();
         }
-        if (task.fluidTag().isPresent()) {
-            TagKey<Fluid> tagKey = TagKey.create(Registries.FLUID, task.fluidTag().get());
+        if (entry.fluidTag().isPresent()) {
+            TagKey<Fluid> tagKey = TagKey.create(Registries.FLUID, entry.fluidTag().get());
             List<FluidStack> list = new ArrayList<>();
             for (Holder<Fluid> holder : BuiltInRegistries.FLUID.getTagOrEmpty(tagKey)) {
                 Fluid fluid = holder.value();
                 if (fluid != Fluids.EMPTY) {
-                    list.add(new FluidStack(fluid, displayAmount));
+                    FluidStack stack = new FluidStack(fluid, displayAmount);
+                    if (patch != null && !patch.isEmpty()) {
+                        stack.applyComponents(patch);
+                    }
+                    list.add(stack);
                 }
             }
             return list;
@@ -119,8 +147,8 @@ public final class QuestIconResolver {
         return List.of();
     }
 
-    public static FluidStack resolveFluidTaskStack(FluidTask task) {
-        List<FluidStack> candidates = resolveFluidTaskCandidates(task);
+    public static FluidStack resolveFluidEntryStack(ResourceEntry entry) {
+        List<FluidStack> candidates = resolveFluidEntryCandidates(entry);
         if (candidates.isEmpty()) {
             return FluidStack.EMPTY;
         }
@@ -133,7 +161,11 @@ public final class QuestIconResolver {
         if (item == null || item == Items.AIR) {
             return ItemStack.EMPTY;
         }
-        return new ItemStack(item, Math.max(1, reward.item().count()));
+        ItemStack stack = new ItemStack(item, Math.max(1, reward.item().count()));
+        if (reward.item().components() != null && !reward.item().components().isEmpty()) {
+            stack.applyComponents(reward.item().components());
+        }
+        return stack;
     }
 
     public static String formatCompactCount(long value) {

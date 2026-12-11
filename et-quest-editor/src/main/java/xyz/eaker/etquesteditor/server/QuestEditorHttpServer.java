@@ -138,6 +138,10 @@ public final class QuestEditorHttpServer {
                 JsonObject res = bridge.callOnMainThread(() ->
                         RegistryQueryService.queryTags(query.get("type"), query.get("q"), limit));
                 sendJson(exchange, 200, res);
+            } else if ("GET".equals(method) && "/api/player/inventory".equals(path)) {
+                JsonObject res = bridge.callOnMainThread(() ->
+                        RegistryQueryService.queryPlayerInventory(bridge.server()));
+                sendJson(exchange, 200, res);
             } else if ("GET".equals(method) && path.startsWith("/api/assets/icon/")) {
                 handleIconAsset(exchange, path);
             } else if ("GET".equals(method) && "/api/lang".equals(path)) {
@@ -262,10 +266,11 @@ public final class QuestEditorHttpServer {
 
     private void handleGetPack(HttpExchange exchange) throws IOException {
         QuestPackSnapshot snapshot = QuestManager.getInstance().snapshot();
+        var ops = QuestPackLoader.jsonOps(QuestManager.getInstance().registries());
         JsonObject out = new JsonObject();
-        out.add("config", PackConfig.CODEC.encodeStart(JsonOps.INSTANCE, snapshot.config()).getOrThrow());
-        out.add("chapter_groups", ChapterGroup.CODEC.listOf().encodeStart(JsonOps.INSTANCE, snapshot.chapterGroups()).getOrThrow());
-        out.add("reward_tables", RewardTable.CODEC.listOf().encodeStart(JsonOps.INSTANCE, snapshot.rewardTables()).getOrThrow());
+        out.add("config", PackConfig.CODEC.encodeStart(ops, snapshot.config()).getOrThrow());
+        out.add("chapter_groups", ChapterGroup.CODEC.listOf().encodeStart(ops, snapshot.chapterGroups()).getOrThrow());
+        out.add("reward_tables", RewardTable.CODEC.listOf().encodeStart(ops, snapshot.rewardTables()).getOrThrow());
 
         JsonArray chapterSummaries = new JsonArray();
         for (Chapter ch : snapshot.chapters()) {
@@ -327,15 +332,18 @@ public final class QuestEditorHttpServer {
             }
             Chapter laidOut = DagAutoLayout.apply(chapter, spacingX, spacingY);
             Path chapterFile = QuestManager.getInstance().getQuestRootDir().resolve("chapters").resolve(chapterId + ".json");
-            QuestPackLoader.writeJson(chapterFile, Chapter.CODEC, laidOut);
+            var registries = QuestManager.getInstance().registries();
+            QuestPackLoader.writeJson(chapterFile, Chapter.CODEC, laidOut, registries);
             reloadAndBroadcast();
-            sendJson(exchange, 200, Chapter.CODEC.encodeStart(JsonOps.INSTANCE, laidOut).getOrThrow());
+            sendJson(exchange, 200, Chapter.CODEC.encodeStart(QuestPackLoader.jsonOps(registries), laidOut).getOrThrow());
             return;
         }
 
         String chapterId = decodeSegment(remainder);
         validateSafeFileId(chapterId);
         Path chapterFile = QuestManager.getInstance().getQuestRootDir().resolve("chapters").resolve(chapterId + ".json");
+        var registries = QuestManager.getInstance().registries();
+        var ops = QuestPackLoader.jsonOps(registries);
 
         if ("GET".equals(method)) {
             Chapter chapter = QuestManager.getInstance().snapshot().findChapter(chapterId).orElse(null);
@@ -343,10 +351,10 @@ public final class QuestEditorHttpServer {
                 sendError(exchange, 404, "CHAPTER_NOT_FOUND", "Chapter not found: " + chapterId);
                 return;
             }
-            sendJson(exchange, 200, Chapter.CODEC.encodeStart(JsonOps.INSTANCE, chapter).getOrThrow());
+            sendJson(exchange, 200, Chapter.CODEC.encodeStart(ops, chapter).getOrThrow());
         } else if ("PUT".equals(method)) {
             JsonElement body = readJsonBody(exchange);
-            Chapter chapter = Chapter.CODEC.parse(JsonOps.INSTANCE, body).getOrThrow();
+            Chapter chapter = Chapter.CODEC.parse(ops, body).getOrThrow();
             if (!chapter.id().equals(chapterId)) {
                 sendError(exchange, 400, "ID_MISMATCH", "Path chapterId '" + chapterId + "' != body id '" + chapter.id() + "'");
                 return;
@@ -372,7 +380,7 @@ public final class QuestEditorHttpServer {
                 sendJson(exchange, 422, buildValidationJson(validation, current.packHash()));
                 return;
             }
-            QuestPackLoader.writeJson(chapterFile, Chapter.CODEC, chapter);
+            QuestPackLoader.writeJson(chapterFile, Chapter.CODEC, chapter, registries);
             QuestPackLoader.LoadOutcome outcome = reloadAndBroadcast();
             sendJson(exchange, 200, buildValidationJson(outcome.validation(), outcome.snapshot().packHash()));
         } else if ("DELETE".equals(method)) {

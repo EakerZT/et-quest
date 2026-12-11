@@ -28,9 +28,9 @@ import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.network.ClientQuestState;
 import xyz.eaker.etquest.progress.QuestStateEvaluator;
 import xyz.eaker.etquest.progress.QuestTeamData;
-import xyz.eaker.etquest.task.FluidTask;
-import xyz.eaker.etquest.task.ItemTask;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -147,26 +147,30 @@ public final class ETQuestJivPlugin implements IModPlugin {
         QuestTeamData team = ClientQuestState.getInstance().teamData();
 
         List<IBookmarkManager.GroupEntry> entries = new ArrayList<>();
-        for (QuestTask task : quest.tasks()) {
-            long done = team.getTaskProgress(quest.id(), task.id());
-            long target = fullAmount ? task.maxProgress() : Math.max(0L, task.maxProgress() - done);
-            if (target <= 0L) {
-                continue;
-            }
-
-            if (task instanceof ItemTask itemTask) {
-                ItemStack stack = QuestIconResolver.resolveItemTaskStack(itemTask);
-                if (!stack.isEmpty()) {
-                    ItemStack single = stack.copyWithCount(1);
-                    ingredientManager.createTypedIngredient(VanillaTypes.ITEM_STACK, single, false)
-                            .ifPresent(typed -> entries.add(new IBookmarkManager.GroupEntry(typed, target)));
-                }
-            } else if (task instanceof FluidTask fluidTask) {
-                FluidStack fluid = QuestIconResolver.resolveFluidTaskStack(fluidTask);
-                if (!fluid.isEmpty()) {
-                    FluidStack normalized = fluid.copyWithAmount(1000);
-                    ingredientManager.createTypedIngredient(NeoForgeTypes.FLUID_STACK, normalized, false)
-                            .ifPresent(typed -> entries.add(new IBookmarkManager.GroupEntry(typed, target)));
+        for (TaskGroup group : quest.taskGroups()) {
+            if (group instanceof ItemTaskGroup itemGroup) {
+                for (int i = 0; i < itemGroup.entries().size(); i++) {
+                    ResourceEntry entry = itemGroup.entries().get(i);
+                    long done = QuestStateEvaluator.getEntryProgress(quest, itemGroup, i, team);
+                    long target = fullAmount ? entry.requiredAmount() : Math.max(0L, entry.requiredAmount() - done);
+                    if (target <= 0L) {
+                        continue;
+                    }
+                    if (entry.kind() == ResourceEntry.Kind.ITEM) {
+                        ItemStack stack = QuestIconResolver.resolveItemEntryStack(entry);
+                        if (!stack.isEmpty()) {
+                            ItemStack single = stack.copyWithCount(1);
+                            ingredientManager.createTypedIngredient(VanillaTypes.ITEM_STACK, single, false)
+                                    .ifPresent(typed -> entries.add(new IBookmarkManager.GroupEntry(typed, target)));
+                        }
+                    } else if (entry.kind() == ResourceEntry.Kind.FLUID) {
+                        FluidStack fluid = QuestIconResolver.resolveFluidEntryStack(entry);
+                        if (!fluid.isEmpty()) {
+                            FluidStack normalized = fluid.copyWithAmount(1000);
+                            ingredientManager.createTypedIngredient(NeoForgeTypes.FLUID_STACK, normalized, false)
+                                    .ifPresent(typed -> entries.add(new IBookmarkManager.GroupEntry(typed, target)));
+                        }
+                    }
                 }
             }
         }
@@ -227,8 +231,8 @@ public final class ETQuestJivPlugin implements IModPlugin {
                 continue;
             }
             for (Quest quest : chapter.quests()) {
-                boolean hasItemOrFluid = quest.tasks().stream()
-                        .anyMatch(t -> t instanceof ItemTask || t instanceof FluidTask);
+                boolean hasItemOrFluid = quest.taskGroups().stream()
+                        .anyMatch(g -> g instanceof ItemTaskGroup ig && !ig.entries().isEmpty());
                 boolean hasItemReward = quest.rewards().stream()
                         .anyMatch(r -> r instanceof xyz.eaker.etquest.reward.ItemReward
                                 || r instanceof xyz.eaker.etquest.reward.ChoiceReward);

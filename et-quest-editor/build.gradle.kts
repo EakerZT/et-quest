@@ -13,6 +13,7 @@ val neoVersionRange = property("neo_version_range").toString()
 val loaderVersionRange = property("loader_version_range").toString()
 val modLicense = property("mod_license").toString()
 val modAuthors = property("mod_authors").toString()
+val etlibVersion = property("etlib_version").toString()
 val junitVersion = property("junit_version").toString()
 
 base {
@@ -47,6 +48,7 @@ neoForge {
 
 dependencies {
     implementation(project(":et-quest"))
+    implementation("io.github.eakerzt:etlib-26.1.2-neoforge:$etlibVersion")
     implementation("org.jetbrains:annotations:26.0.2")
 
     testImplementation(platform("org.junit:junit-bom:$junitVersion"))

@@ -32,9 +32,9 @@ import xyz.eaker.etquest.progress.QuestStatus;
 import xyz.eaker.etquest.reward.ChoiceReward;
 import xyz.eaker.etquest.reward.ItemReward;
 import xyz.eaker.etquest.reward.QuestReward;
-import xyz.eaker.etquest.task.FluidTask;
-import xyz.eaker.etquest.task.ItemTask;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -87,31 +87,35 @@ public final class QuestRecipeCategory implements IRecipeCategory<QuestJivRecipe
     public void setRecipe(IRecipeLayoutBuilder builder, QuestJivRecipe recipe, IFocusGroup focuses) {
         Quest quest = recipe.quest();
         int inputIndex = 0;
-        for (QuestTask task : quest.tasks()) {
-            if (task instanceof ItemTask itemTask) {
-                List<ItemStack> candidates = QuestIconResolver.resolveItemTaskCandidates(itemTask);
-                if (!candidates.isEmpty()) {
-                    int x = 4 + (inputIndex % 4) * 18;
-                    int y = 24 + (inputIndex / 4) * 18;
-                    IRecipeSlotBuilder slot = builder.addSlot(RecipeIngredientRole.INPUT, x, y)
-                            .setStandardSlotBackground()
-                            .addItemStacks(candidates)
-                            .setNonConsumed(!itemTask.consumeItems());
-                    slot.setSlotName("in_" + inputIndex);
-                    inputIndex++;
-                }
-            } else if (task instanceof FluidTask fluidTask) {
-                List<FluidStack> candidates = QuestIconResolver.resolveFluidTaskCandidates(fluidTask);
-                if (!candidates.isEmpty()) {
-                    int x = 4 + (inputIndex % 4) * 18;
-                    int y = 24 + (inputIndex / 4) * 18;
-                    IRecipeSlotBuilder slot = builder.addSlot(RecipeIngredientRole.INPUT, x, y)
-                            .setStandardSlotBackground()
-                            .addIngredients(NeoForgeTypes.FLUID_STACK, candidates)
-                            .setShowFluidAmount(true)
-                            .setNonConsumed(!fluidTask.consumeFluid());
-                    slot.setSlotName("in_" + inputIndex);
-                    inputIndex++;
+        for (TaskGroup group : quest.taskGroups()) {
+            if (group instanceof ItemTaskGroup itemGroup) {
+                for (ResourceEntry entry : itemGroup.entries()) {
+                    if (entry.kind() == ResourceEntry.Kind.ITEM) {
+                        List<ItemStack> candidates = QuestIconResolver.resolveItemEntryCandidates(entry);
+                        if (!candidates.isEmpty()) {
+                            int x = 4 + (inputIndex % 4) * 18;
+                            int y = 24 + (inputIndex / 4) * 18;
+                            IRecipeSlotBuilder slot = builder.addSlot(RecipeIngredientRole.INPUT, x, y)
+                                    .setStandardSlotBackground()
+                                    .addItemStacks(candidates)
+                                    .setNonConsumed(!itemGroup.consume());
+                            slot.setSlotName("in_" + inputIndex);
+                            inputIndex++;
+                        }
+                    } else if (entry.kind() == ResourceEntry.Kind.FLUID) {
+                        List<FluidStack> candidates = QuestIconResolver.resolveFluidEntryCandidates(entry);
+                        if (!candidates.isEmpty()) {
+                            int x = 4 + (inputIndex % 4) * 18;
+                            int y = 24 + (inputIndex / 4) * 18;
+                            IRecipeSlotBuilder slot = builder.addSlot(RecipeIngredientRole.INPUT, x, y)
+                                    .setStandardSlotBackground()
+                                    .addIngredients(NeoForgeTypes.FLUID_STACK, candidates)
+                                    .setShowFluidAmount(true)
+                                    .setNonConsumed(!itemGroup.consume());
+                            slot.setSlotName("in_" + inputIndex);
+                            inputIndex++;
+                        }
+                    }
                 }
             }
         }

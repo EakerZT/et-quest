@@ -1,5 +1,6 @@
 package xyz.eaker.etquest.io;
 
+import net.minecraft.core.HolderLookup;
 import net.neoforged.fml.loading.FMLPaths;
 import xyz.eaker.etquest.ETQuestMod;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
@@ -22,6 +23,7 @@ public final class QuestManager {
     private final List<Consumer<QuestPackSnapshot>> reloadListeners = new CopyOnWriteArrayList<>();
 
     private volatile Path questRootDir;
+    private volatile HolderLookup.Provider lastRegistries;
 
     private QuestManager() {
     }
@@ -41,6 +43,10 @@ public final class QuestManager {
         this.questRootDir = dir;
     }
 
+    public HolderLookup.Provider registries() {
+        return lastRegistries;
+    }
+
     public QuestPackSnapshot snapshot() {
         return currentSnapshot.get();
     }
@@ -57,14 +63,21 @@ public final class QuestManager {
         reloadListeners.remove(listener);
     }
 
-    /**
-     * Loads and validates the quest pack from disk, atomically swapping the active snapshot.
-     */
     public QuestPackLoader.LoadOutcome reloadFromDisk() {
+        return reloadFromDisk(lastRegistries);
+    }
+
+    /**
+     * Loads and validates the quest pack from disk with RegistryOps support, atomically swapping the active snapshot.
+     */
+    public QuestPackLoader.LoadOutcome reloadFromDisk(HolderLookup.Provider registries) {
+        if (registries != null) {
+            this.lastRegistries = registries;
+        }
         Path root = getQuestRootDir();
         try {
             QuestPackLoader.bootstrapDemoPackIfEmpty(root);
-            QuestPackLoader.LoadOutcome outcome = QuestPackLoader.loadFromDirectory(root);
+            QuestPackLoader.LoadOutcome outcome = QuestPackLoader.loadFromDirectory(root, this.lastRegistries);
             lastValidation.set(outcome.validation());
             if (outcome.validation().hasErrors()) {
                 for (QuestValidationResult.Issue issue : outcome.validation().errors()) {
@@ -90,9 +103,6 @@ public final class QuestManager {
         }
     }
 
-    /**
-     * Applies a snapshot (used both after disk reload and on client upon receiving S2C sync).
-     */
     public void applySnapshot(QuestPackSnapshot snapshot) {
         currentSnapshot.set(snapshot);
         for (Consumer<QuestPackSnapshot> listener : reloadListeners) {

@@ -43,8 +43,15 @@ export interface LangBundle {
   entries: Record<string, Record<string, string>>;
 }
 
+export interface PlayerInventoryResponse {
+  player: string;
+  items: Array<RegistryEntry & { count: number; slot: number }>;
+  fluids: Array<RegistryEntry & { amount: number }>;
+}
+
 export const api = {
   getPack: () => request<PackSummary>('/api/pack'),
+  getPlayerInventory: () => request<PlayerInventoryResponse>('/api/player/inventory'),
   putPack: (payload: {
     config?: Record<string, unknown>;
     chapter_groups?: Array<{ id: string; title: string; order_index: number }>;

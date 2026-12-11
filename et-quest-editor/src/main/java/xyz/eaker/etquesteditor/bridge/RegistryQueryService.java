@@ -4,15 +4,23 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
+import xyz.eaker.etlib.api.search.ETSearch;
 import xyz.eaker.etquest.reward.QuestRewardRegistry;
-import xyz.eaker.etquest.task.QuestTaskRegistry;
+import xyz.eaker.etquest.task.TaskGroupRegistry;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Live Minecraft registry & schema query service for Web UI and zero-hallucination AI Agent authoring.
@@ -26,8 +34,8 @@ public final class RegistryQueryService {
         root.addProperty("schema_version", 1);
 
         JsonArray taskTypes = new JsonArray();
-        QuestTaskRegistry.registeredTypeIds().stream().map(Identifier::toString).sorted().forEach(taskTypes::add);
-        root.add("task_types", taskTypes);
+        TaskGroupRegistry.registeredTypeIds().stream().map(Identifier::toString).sorted().forEach(taskTypes::add);
+        root.add("task_group_types", taskTypes);
 
         JsonArray rewardTypes = new JsonArray();
         QuestRewardRegistry.registeredTypeIds().stream().map(Identifier::toString).sorted().forEach(rewardTypes::add);
@@ -53,8 +61,8 @@ public final class RegistryQueryService {
             String idStr = id.toString();
             String name = item.getName(item.getDefaultInstance()).getString();
             if (!query.isEmpty()
-                    && !idStr.toLowerCase(Locale.ROOT).contains(query)
-                    && !name.toLowerCase(Locale.ROOT).contains(query)) {
+                    && !ETSearch.containsIgnoreCase(idStr, query)
+                    && !ETSearch.containsIgnoreCase(name, query)) {
                 continue;
             }
             totalMatched++;
@@ -84,13 +92,17 @@ public final class RegistryQueryService {
             }
             Identifier id = BuiltInRegistries.FLUID.getKey(fluid);
             String idStr = id.toString();
-            if (!query.isEmpty() && !idStr.toLowerCase(Locale.ROOT).contains(query)) {
+            String name = fluid.getFluidType().getDescription().getString();
+            if (!query.isEmpty()
+                    && !ETSearch.containsIgnoreCase(idStr, query)
+                    && !ETSearch.containsIgnoreCase(name, query)) {
                 continue;
             }
             totalMatched++;
             if (results.size() < max) {
                 JsonObject obj = new JsonObject();
                 obj.addProperty("id", idStr);
+                obj.addProperty("name", name);
                 obj.addProperty("namespace", id.getNamespace());
                 results.add(obj);
             }
@@ -112,8 +124,8 @@ public final class RegistryQueryService {
             String idStr = id.toString();
             String name = entityType.getDescription().getString();
             if (!query.isEmpty()
-                    && !idStr.toLowerCase(Locale.ROOT).contains(query)
-                    && !name.toLowerCase(Locale.ROOT).contains(query)) {
+                    && !ETSearch.containsIgnoreCase(idStr, query)
+                    && !ETSearch.containsIgnoreCase(name, query)) {
                 continue;
             }
             totalMatched++;
@@ -141,13 +153,88 @@ public final class RegistryQueryService {
 
         JsonArray results = new JsonArray();
         stream.sorted()
-                .filter(id -> query.isEmpty() || id.toLowerCase(Locale.ROOT).contains(query))
+                .filter(id -> query.isEmpty() || ETSearch.containsIgnoreCase(id, query))
                 .limit(max)
                 .forEach(results::add);
 
         JsonObject out = new JsonObject();
         out.addProperty("type", type == null || type.isBlank() ? "item" : type);
         out.add("tags", results);
+        return out;
+    }
+
+    public static JsonObject queryPlayerInventory(MinecraftServer server) {
+        JsonObject out = new JsonObject();
+        JsonArray itemsArr = new JsonArray();
+        JsonArray fluidsArr = new JsonArray();
+
+        if (server == null) {
+            out.addProperty("player", "");
+            out.add("items", itemsArr);
+            out.add("fluids", fluidsArr);
+            return out;
+        }
+
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
+        if (players.isEmpty()) {
+            out.addProperty("player", "");
+            out.add("items", itemsArr);
+            out.add("fluids", fluidsArr);
+            return out;
+        }
+
+        ServerPlayer player = players.getFirst();
+        out.addProperty("player", player.getName().getString());
+        Inventory inv = player.getInventory();
+
+        // Build bucket -> fluid lookup once for extracting fluids from buckets in inventory
+        Map<Item, Identifier> bucketToFluid = new LinkedHashMap<>();
+        for (Fluid f : BuiltInRegistries.FLUID) {
+            if (f == Fluids.EMPTY) continue;
+            Item bucket = f.getBucket();
+            if (bucket != Items.AIR && bucket != Items.BUCKET) {
+                bucketToFluid.putIfAbsent(bucket, BuiltInRegistries.FLUID.getKey(f));
+            }
+        }
+
+        Map<String, JsonObject> seenItems = new LinkedHashMap<>();
+        Map<String, JsonObject> seenFluids = new LinkedHashMap<>();
+
+        for (int slot = 0; slot < inv.getContainerSize(); slot++) {
+            ItemStack stack = inv.getItem(slot);
+            if (stack.isEmpty()) continue;
+
+            Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            String idStr = itemId.toString();
+            JsonObject existing = seenItems.get(idStr);
+            if (existing != null) {
+                existing.addProperty("count", existing.get("count").getAsInt() + stack.getCount());
+            } else {
+                JsonObject obj = new JsonObject();
+                obj.addProperty("id", idStr);
+                obj.addProperty("name", stack.getHoverName().getString());
+                obj.addProperty("count", stack.getCount());
+                obj.addProperty("slot", slot);
+                seenItems.put(idStr, obj);
+            }
+
+            Identifier fluidId = bucketToFluid.get(stack.getItem());
+            if (fluidId != null) {
+                String fStr = fluidId.toString();
+                if (!seenFluids.containsKey(fStr)) {
+                    JsonObject fObj = new JsonObject();
+                    fObj.addProperty("id", fStr);
+                    fObj.addProperty("name", stack.getHoverName().getString());
+                    fObj.addProperty("amount", 1000 * stack.getCount());
+                    seenFluids.put(fStr, fObj);
+                }
+            }
+        }
+
+        seenItems.values().forEach(itemsArr::add);
+        seenFluids.values().forEach(fluidsArr::add);
+        out.add("items", itemsArr);
+        out.add("fluids", fluidsArr);
         return out;
     }
 

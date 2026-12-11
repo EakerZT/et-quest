@@ -22,7 +22,8 @@ public final class ETQuestNetwork {
         registrar.playToClient(
                 SyncQuestPackPayload.TYPE,
                 SyncQuestPackPayload.STREAM_CODEC,
-                (payload, ctx) -> ctx.enqueueWork(() -> QuestManager.getInstance().applySnapshot(payload.toSnapshot()))
+                (payload, ctx) -> ctx.enqueueWork(() -> QuestManager.getInstance().applySnapshot(
+                        payload.toSnapshot(ctx.player() != null ? ctx.player().registryAccess() : null)))
         );
 
         registrar.playToClient(

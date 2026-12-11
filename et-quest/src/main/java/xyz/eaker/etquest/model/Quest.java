@@ -4,14 +4,14 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import xyz.eaker.etquest.reward.QuestReward;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
  * Individual quest node inside a {@link Chapter}.
- * Flat JSON schema aligned with FTB Quests while using modern Codec + Data Components.
+ * Uses ordered {@link TaskGroup}s (each rendered 1:1 as a detail Pane) and Data Component-aware rewards.
  */
 public record Quest(
         String id,
@@ -22,12 +22,10 @@ public record Quest(
         IconRef icon,
         double iconScale,
         TextRef title,
-        TextRef subtitle,
         List<TextRef> description,
         List<String> dependencies,
         DependencyRequirement dependencyRequirement,
         int minRequiredDependencies,
-        int minRequiredTasks,
         boolean hideUntilDepsComplete,
         boolean hideUntilDepsVisible,
         boolean hideDependencyLines,
@@ -38,7 +36,7 @@ public record Quest(
         ProgressionMode progressionMode,
         boolean disableToast,
         boolean hideTextUntilComplete,
-        List<QuestTask> tasks,
+        List<TaskGroup> taskGroups,
         List<QuestReward> rewards
 ) {
     private record Presentation(
@@ -50,7 +48,6 @@ public record Quest(
             IconRef icon,
             double iconScale,
             TextRef title,
-            TextRef subtitle,
             List<TextRef> description
     ) {
         static final MapCodec<Presentation> MAP_CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
@@ -62,7 +59,6 @@ public record Quest(
                 IconRef.CODEC.optionalFieldOf("icon", IconRef.EMPTY).forGetter(Presentation::icon),
                 Codec.DOUBLE.optionalFieldOf("icon_scale", 1.0).forGetter(Presentation::iconScale),
                 TextRef.CODEC.optionalFieldOf("title", TextRef.EMPTY).forGetter(Presentation::title),
-                TextRef.CODEC.optionalFieldOf("subtitle", TextRef.EMPTY).forGetter(Presentation::subtitle),
                 TextRef.CODEC.listOf().optionalFieldOf("description", List.of()).forGetter(Presentation::description)
         ).apply(instance, Presentation::new));
     }
@@ -71,7 +67,6 @@ public record Quest(
             List<String> dependencies,
             DependencyRequirement dependencyRequirement,
             int minRequiredDependencies,
-            int minRequiredTasks,
             boolean hideUntilDepsComplete,
             boolean hideUntilDepsVisible,
             boolean hideDependencyLines,
@@ -87,7 +82,6 @@ public record Quest(
                 Codec.STRING.listOf().optionalFieldOf("dependencies", List.of()).forGetter(Rules::dependencies),
                 DependencyRequirement.CODEC.optionalFieldOf("dependency_requirement", DependencyRequirement.ALL_COMPLETED).forGetter(Rules::dependencyRequirement),
                 Codec.INT.optionalFieldOf("min_required_dependencies", 0).forGetter(Rules::minRequiredDependencies),
-                Codec.INT.optionalFieldOf("min_required_tasks", 0).forGetter(Rules::minRequiredTasks),
                 Codec.BOOL.optionalFieldOf("hide_until_deps_complete", false).forGetter(Rules::hideUntilDepsComplete),
                 Codec.BOOL.optionalFieldOf("hide_until_deps_visible", false).forGetter(Rules::hideUntilDepsVisible),
                 Codec.BOOL.optionalFieldOf("hide_dependency_lines", false).forGetter(Rules::hideDependencyLines),
@@ -102,37 +96,37 @@ public record Quest(
     }
 
     private record Content(
-            List<QuestTask> tasks,
+            List<TaskGroup> taskGroups,
             List<QuestReward> rewards
     ) {
         static final MapCodec<Content> MAP_CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
-                QuestTask.CODEC.listOf().optionalFieldOf("tasks", List.of()).forGetter(Content::tasks),
+                TaskGroup.CODEC.listOf().optionalFieldOf("task_groups", List.of()).forGetter(Content::taskGroups),
                 QuestReward.CODEC.listOf().optionalFieldOf("rewards", List.of()).forGetter(Content::rewards)
         ).apply(instance, Content::new));
     }
 
     public static final Codec<Quest> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Presentation.MAP_CODEC.forGetter(q -> new Presentation(
-                    q.id, q.x, q.y, q.size, q.shape, q.icon, q.iconScale, q.title, q.subtitle, q.description)),
+                    q.id, q.x, q.y, q.size, q.shape, q.icon, q.iconScale, q.title, q.description)),
             Rules.MAP_CODEC.forGetter(q -> new Rules(
-                    q.dependencies, q.dependencyRequirement, q.minRequiredDependencies, q.minRequiredTasks,
+                    q.dependencies, q.dependencyRequirement, q.minRequiredDependencies,
                     q.hideUntilDepsComplete, q.hideUntilDepsVisible, q.hideDependencyLines,
                     q.invisible, q.invisibleUntilTasks, q.optional, q.canRepeat, q.progressionMode,
                     q.disableToast, q.hideTextUntilComplete)),
-            Content.MAP_CODEC.forGetter(q -> new Content(q.tasks, q.rewards))
+            Content.MAP_CODEC.forGetter(q -> new Content(q.taskGroups, q.rewards))
     ).apply(instance, (p, r, c) -> new Quest(
-            p.id, p.x, p.y, p.size, p.shape, p.icon, p.iconScale, p.title, p.subtitle, p.description,
-            r.dependencies, r.dependencyRequirement, r.minRequiredDependencies, r.minRequiredTasks,
+            p.id, p.x, p.y, p.size, p.shape, p.icon, p.iconScale, p.title, p.description,
+            r.dependencies, r.dependencyRequirement, r.minRequiredDependencies,
             r.hideUntilDepsComplete, r.hideUntilDepsVisible, r.hideDependencyLines,
             r.invisible, r.invisibleUntilTasks, r.optional, r.canRepeat, r.progressionMode,
             r.disableToast, r.hideTextUntilComplete,
-            c.tasks, c.rewards
+            c.taskGroups, c.rewards
     )));
 
-    public Optional<QuestTask> findTask(String taskId) {
-        for (QuestTask task : tasks) {
-            if (task.id().equals(taskId)) {
-                return Optional.of(task);
+    public Optional<TaskGroup> findTaskGroup(String groupId) {
+        for (TaskGroup group : taskGroups) {
+            if (group.id().equals(groupId)) {
+                return Optional.of(group);
             }
         }
         return Optional.empty();

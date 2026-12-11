@@ -18,11 +18,18 @@ import java.util.function.BooleanSupplier;
 public final class ChapterTabButton extends UIElement {
     private final Chapter chapter;
     private final BooleanSupplier selectedSupplier;
+    private final BooleanSupplier hasUnclaimedSupplier;
     private final Runnable onSelect;
 
-    public ChapterTabButton(Chapter chapter, BooleanSupplier selectedSupplier, Runnable onSelect) {
+    public ChapterTabButton(
+            Chapter chapter,
+            BooleanSupplier selectedSupplier,
+            BooleanSupplier hasUnclaimedSupplier,
+            Runnable onSelect
+    ) {
         this.chapter = chapter;
         this.selectedSupplier = selectedSupplier;
+        this.hasUnclaimedSupplier = hasUnclaimedSupplier;
         this.onSelect = onSelect;
         this.height(20);
     }
@@ -91,11 +98,20 @@ public final class ChapterTabButton extends UIElement {
         }
         canvas.drawItem(icon, x + 3, y + 2, null);
 
+        boolean hasUnclaimed = hasUnclaimedSupplier != null && hasUnclaimedSupplier.getAsBoolean();
+        int badgeReserve = hasUnclaimed ? 12 : 0;
+
         int textX = x + 22;
-        int maxTextW = Math.max(8, w - 26);
+        int maxTextW = Math.max(8, w - 26 - badgeReserve);
         String title = chapter.title().toComponent().getString();
         String clipped = clipText(canvas, title, maxTextW);
-        canvas.drawText(clipped, textX, y + (h - canvas.fontHeight()) / 2 + 1, textColor, !selected);
+        int textY = y + (h - canvas.fontHeight()) / 2 + 1;
+        canvas.drawText(clipped, textX, textY, textColor, !selected);
+
+        if (hasUnclaimed) {
+            int exW = canvas.measureTextWidth("!");
+            canvas.drawText("!", x + w - exW - 5, textY, 0xFFFFD83B, true);
+        }
     }
 
     private static String clipText(IUICanvas canvas, String text, int maxWidth) {

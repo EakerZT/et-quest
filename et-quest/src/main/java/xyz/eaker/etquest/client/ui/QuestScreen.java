@@ -36,10 +36,12 @@ import xyz.eaker.etquest.reward.ChoiceReward;
 import xyz.eaker.etquest.reward.ItemReward;
 import xyz.eaker.etquest.reward.QuestReward;
 import xyz.eaker.etquest.reward.XpReward;
-import xyz.eaker.etquest.task.CheckmarkTask;
-import xyz.eaker.etquest.task.FluidTask;
-import xyz.eaker.etquest.task.ItemTask;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.BiomeTaskGroup;
+import xyz.eaker.etquest.task.CheckTaskGroup;
+import xyz.eaker.etquest.task.DimensionTaskGroup;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -352,6 +354,18 @@ public final class QuestScreen extends ETScreen {
         return false;
     }
 
+    private boolean chapterHasUnclaimedRewards(Chapter chapter) {
+        ClientQuestState state = ClientQuestState.getInstance();
+        QuestTeamData team = state.teamData();
+        PlayerQuestData player = state.playerData();
+        for (Quest q : chapter.quests()) {
+            if (QuestStateEvaluator.hasUnclaimedRewards(q, team, player)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private String formatCurrentChapterCompletion() {
         Chapter ch = currentChapter();
         if (ch == null) {
@@ -474,18 +488,45 @@ public final class QuestScreen extends ETScreen {
             return;
         }
 
-        List<Chapter> ungrouped = new ArrayList<>();
-        boolean firstGroup = true;
+        // Mix top-level chapters (group empty / unmatched) and chapter groups seamlessly by order_index
+        record SidebarSection(int orderIndex, String sortKey, ChapterGroup group, Chapter topLevelChapter) {
+        }
+        List<SidebarSection> sections = new ArrayList<>();
         for (ChapterGroup group : snapshot.chapterGroups()) {
+            boolean hasVisible = snapshot.chapters().stream()
+                    .anyMatch(ch -> !ch.alwaysInvisible() && group.id().equals(ch.group()));
+            if (hasVisible) {
+                sections.add(new SidebarSection(group.orderIndex(), "g:" + group.id(), group, null));
+            }
+        }
+        for (Chapter ch : snapshot.chapters()) {
+            if (!ch.alwaysInvisible() && (ch.group().isEmpty() || snapshot.findGroup(ch.group()).isEmpty())) {
+                sections.add(new SidebarSection(ch.orderIndex(), "c:" + ch.id(), null, ch));
+            }
+        }
+        sections.sort(java.util.Comparator.comparingInt(SidebarSection::orderIndex).thenComparing(SidebarSection::sortKey));
+
+        boolean firstSection = true;
+        for (SidebarSection section : sections) {
+            if (section.topLevelChapter() != null) {
+                Chapter ch = section.topLevelChapter();
+                sidebarListContainer.addChild(new ChapterTabButton(
+                        ch,
+                        () -> ch.id().equals(selectedChapterId),
+                        () -> chapterHasUnclaimedRewards(ch),
+                        () -> selectChapter(ch)
+                ));
+                firstSection = false;
+                continue;
+            }
+
+            ChapterGroup group = section.group();
             List<Chapter> inGroup = snapshot.chapters().stream()
                     .filter(ch -> !ch.alwaysInvisible() && group.id().equals(ch.group()))
                     .toList();
-            if (inGroup.isEmpty()) {
-                continue;
-            }
             boolean isCollapsed = collapsedGroups.contains(group.id());
-            int topMargin = firstGroup ? 1 : 4;
-            firstGroup = false;
+            int topMargin = firstSection ? 1 : 4;
+            firstSection = false;
 
             Row groupHeader = ETUI.row(r -> {
                         r.gap(4);
@@ -512,22 +553,11 @@ public final class QuestScreen extends ETScreen {
                     sidebarListContainer.addChild(new ChapterTabButton(
                             ch,
                             () -> ch.id().equals(selectedChapterId),
+                            () -> chapterHasUnclaimedRewards(ch),
                             () -> selectChapter(ch)
                     ));
                 }
             }
-        }
-        for (Chapter ch : snapshot.chapters()) {
-            if (!ch.alwaysInvisible() && (ch.group().isEmpty() || snapshot.findGroup(ch.group()).isEmpty())) {
-                ungrouped.add(ch);
-            }
-        }
-        for (Chapter ch : ungrouped) {
-            sidebarListContainer.addChild(new ChapterTabButton(
-                    ch,
-                    () -> ch.id().equals(selectedChapterId),
-                    () -> selectChapter(ch)
-            ));
         }
     }
 
@@ -585,46 +615,10 @@ public final class QuestScreen extends ETScreen {
             }
         }
 
-        // Grouped task panes (separated into distinct vanilla Panes, inspired by BetterQuesting)
-        List<QuestTask> optionalTasks = new ArrayList<>();
-        List<QuestTask> retrievalTasks = new ArrayList<>();
-        List<QuestTask> consumeTasks = new ArrayList<>();
-        List<QuestTask> otherTasks = new ArrayList<>();
-
-        for (QuestTask task : quest.tasks()) {
-            if (task.optionalTask()) {
-                optionalTasks.add(task);
-            } else if (task instanceof ItemTask it) {
-                if (it.consumeItems()) consumeTasks.add(task);
-                else retrievalTasks.add(task);
-            } else if (task instanceof FluidTask ft) {
-                if (ft.consumeFluid()) consumeTasks.add(task);
-                else retrievalTasks.add(task);
-            } else {
-                otherTasks.add(task);
-            }
-        }
-
-        int groupNumber = 1;
-        if (!retrievalTasks.isEmpty()) {
-            detailScrollContent.addChild(buildTaskGroupPane(
-                    groupNumber++ + ". " + Component.translatable("et_quest.ui.group_retrieval").getString(),
-                    false, quest, retrievalTasks, team));
-        }
-        if (!consumeTasks.isEmpty()) {
-            detailScrollContent.addChild(buildTaskGroupPane(
-                    groupNumber++ + ". " + Component.translatable("et_quest.ui.group_consume").getString(),
-                    true, quest, consumeTasks, team));
-        }
-        if (!optionalTasks.isEmpty()) {
-            detailScrollContent.addChild(buildTaskGroupPane(
-                    groupNumber++ + ". " + Component.translatable("et_quest.ui.group_optional").getString(),
-                    null, quest, optionalTasks, team));
-        }
-        if (!otherTasks.isEmpty()) {
-            detailScrollContent.addChild(buildTaskGroupPane(
-                    groupNumber + ". " + Component.translatable("et_quest.ui.group_other").getString(),
-                    null, quest, otherTasks, team));
+        // Render each TaskGroup 1:1 as an ordered vanilla Pane
+        List<TaskGroup> groups = quest.taskGroups();
+        for (int idx = 0; idx < groups.size(); idx++) {
+            detailScrollContent.addChild(buildTaskGroupPane(idx + 1, quest, groups.get(idx), team));
         }
 
         // Rewards pane (heading inside the pane)
@@ -642,9 +636,9 @@ public final class QuestScreen extends ETScreen {
         }
 
         // Fixed bottom bar: Bookmark icon on bottom-left, wider "提交" button on bottom-right
-        boolean hasIncompleteTask = quest.tasks().stream()
-                .anyMatch(t -> !QuestStateEvaluator.isTaskCompleted(quest, t, team));
-        boolean canSubmit = hasIncompleteTask && QuestStateEvaluator.canStartTasks(snapshot, quest, team);
+        boolean hasIncompleteGroup = quest.taskGroups().stream()
+                .anyMatch(g -> !QuestStateEvaluator.isGroupCompleted(quest, g, team));
+        boolean canSubmit = hasIncompleteGroup && QuestStateEvaluator.canStartTasks(snapshot, quest, team);
 
         if (QuestStateEvaluator.hasUnclaimedRewards(quest, team, player)) {
             detailBottomBar.addChild(
@@ -664,98 +658,113 @@ public final class QuestScreen extends ETScreen {
                 ETUI.richButton(Component.translatable("et_quest.ui.submit"))
                         .enabled(canSubmit)
                         .size(84, 18)
-                        .onClick(e -> submitAllIncompleteTasks(quest, team))
+                        .onClick(e -> submitAllIncompleteGroups(quest, team))
         );
         detailBottomBar.addChild(bottomActionRow);
     }
 
-    private UIElement buildTaskGroupPane(
-            String heading,
-            Boolean consumes,
-            Quest quest,
-            List<QuestTask> tasks,
-            QuestTeamData team
-    ) {
+    private UIElement buildTaskGroupPane(int index, Quest quest, TaskGroup group, QuestTeamData team) {
         Column pane = ETUI.column(c -> {
             c.padding(5);
             c.gap(4);
             c.background(TASK_GROUP_PANE_BG);
         });
 
+        String typeTitleKey = switch (group) {
+            case CheckTaskGroup ignored -> group.optional() ? "et_quest.ui.group_optional" : "et_quest.ui.group_check";
+            case ItemTaskGroup ig -> ig.optional()
+                    ? "et_quest.ui.group_optional"
+                    : (ig.consume() ? "et_quest.ui.group_consume" : "et_quest.ui.group_retrieval");
+            case DimensionTaskGroup ignored -> group.optional() ? "et_quest.ui.group_optional" : "et_quest.ui.group_dimension";
+            case BiomeTaskGroup ignored -> group.optional() ? "et_quest.ui.group_optional" : "et_quest.ui.group_biome";
+        };
+        String heading = index + ". " + Component.translatable(typeTitleKey).getString();
+
         Row headerRow = ETUI.row(r -> r.gap(4).alignCross(Align.CENTER),
                 ETUI.label(heading).color(0xFF222222),
                 ETUI.spacer(1f)
         );
-        if (consumes != null) {
+        if (group instanceof ItemTaskGroup itemGroup) {
             Component consumeLine = Component.translatable("et_quest.ui.consume")
                     .append(": ")
-                    .append(Component.translatable(consumes ? "et_quest.ui.yes" : "et_quest.ui.no")
-                            .withStyle(consumes ? ChatFormatting.GOLD : ChatFormatting.DARK_GREEN));
+                    .append(Component.translatable(itemGroup.consume() ? "et_quest.ui.yes" : "et_quest.ui.no")
+                            .withStyle(itemGroup.consume() ? ChatFormatting.GOLD : ChatFormatting.DARK_GREEN));
             headerRow.addChild(ETUI.richLabel(consumeLine));
         }
         pane.addChild(headerRow);
 
-        for (QuestTask task : tasks) {
-            pane.addChild(buildTaskRow(quest, task, team));
+        boolean groupDone = QuestStateEvaluator.isGroupCompleted(quest, group, team);
+        int groupStatusColor = groupDone ? 0xFF1F8A2E : 0xFFCC2222;
+
+        switch (group) {
+            case ItemTaskGroup itemGroup -> {
+                for (int i = 0; i < itemGroup.entries().size(); i++) {
+                    pane.addChild(buildResourceEntryRow(quest, itemGroup, i, team));
+                }
+            }
+            case CheckTaskGroup checkGroup -> {
+                pane.addChild(ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
+                        ETUI.button(groupDone ? "✔" : "☐").size(18, 16).onClick(e -> {
+                            if (!groupDone) {
+                                ClientPacketDistributor.sendToServer(new SubmitTaskPayload(quest.id(), checkGroup.id()));
+                            }
+                        }),
+                        ETUI.richLabel(checkGroup.text().toComponent()).wrap(true).color(0xFF1F1F1F).weight(1f)
+                ));
+            }
+            case DimensionTaskGroup dimGroup -> {
+                String dimName = dimGroup.dimension().toString();
+                pane.addChild(ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
+                        ETUI.label(dimName).color(0xFF1F1F1F).weight(1f),
+                        ETUI.label((groupDone ? 1 : 0) + "/1").color(groupStatusColor)
+                ));
+            }
+            case BiomeTaskGroup biomeGroup -> {
+                String biomeName = biomeGroup.biome()
+                        .map(Object::toString)
+                        .orElseGet(() -> biomeGroup.biomeTag().map(t -> "#" + t).orElse("?"));
+                pane.addChild(ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
+                        ETUI.label(biomeName).color(0xFF1F1F1F).weight(1f),
+                        ETUI.label((groupDone ? 1 : 0) + "/1").color(groupStatusColor)
+                ));
+            }
         }
 
         return pane;
     }
 
-    private UIElement buildTaskRow(Quest quest, QuestTask task, QuestTeamData team) {
-        long progress = Math.min(team.getTaskProgress(quest.id(), task.id()), task.maxProgress());
-        boolean done = QuestStateEvaluator.isTaskCompleted(quest, task, team);
+    private UIElement buildResourceEntryRow(Quest quest, ItemTaskGroup group, int entryIndex, QuestTeamData team) {
+        ResourceEntry entry = group.entries().get(entryIndex);
+        long progress = QuestStateEvaluator.getEntryProgress(quest, group, entryIndex, team);
+        long target = entry.requiredAmount();
+        boolean done = progress >= target;
         int progressColor = done ? 0xFF1F8A2E : 0xFFCC2222;
 
-        if (task instanceof ItemTask itemTask) {
+        if (entry.kind() == ResourceEntry.Kind.ITEM) {
             QuestResourceSlot slot = new QuestResourceSlot(
-                    () -> QuestIconResolver.resolveItemTaskStack(itemTask),
-                    () -> QuestIconResolver.formatCompactCount(itemTask.count()),
+                    () -> QuestIconResolver.resolveItemEntryStack(entry),
+                    () -> QuestIconResolver.formatCompactCount(target),
                     () -> done
             );
-            String name = !itemTask.title().isEmpty()
-                    ? itemTask.title().toComponent().getString()
-                    : QuestIconResolver.resolveItemTaskStack(itemTask).getHoverName().getString();
+            String name = QuestIconResolver.resolveItemEntryStack(entry).getHoverName().getString();
             return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
                     slot,
                     ETUI.label(name).color(0xFF1F1F1F).weight(1f),
-                    ETUI.label(progress + "/" + task.maxProgress()).color(progressColor)
+                    ETUI.label(progress + "/" + target).color(progressColor)
             );
-        }
-
-        if (task instanceof FluidTask fluidTask) {
+        } else {
             QuestResourceSlot slot = new QuestResourceSlot(
-                    () -> QuestIconResolver.resolveFluidTaskStack(fluidTask),
-                    () -> QuestIconResolver.formatCompactCount(fluidTask.amount()),
+                    () -> QuestIconResolver.resolveFluidEntryStack(entry),
+                    () -> QuestIconResolver.formatCompactCount(target),
                     () -> done
             );
-            String name = !fluidTask.title().isEmpty()
-                    ? fluidTask.title().toComponent().getString()
-                    : fluidTask.fluid().map(Object::toString).orElse("Fluid");
+            String name = QuestIconResolver.resolveFluidEntryStack(entry).getHoverName().getString();
             return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
                     slot,
                     ETUI.label(name).color(0xFF1F1F1F).weight(1f),
-                    ETUI.label(progress + "/" + task.maxProgress() + " mB").color(progressColor)
+                    ETUI.label(progress + "/" + target + " mB").color(progressColor)
             );
         }
-
-        if (task instanceof CheckmarkTask) {
-            String label = !task.title().isEmpty() ? task.title().toComponent().getString() : "Checkmark";
-            return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
-                    ETUI.button(done ? "✔" : "☐").size(18, 16).onClick(e -> {
-                        if (!done) {
-                            ClientPacketDistributor.sendToServer(new SubmitTaskPayload(quest.id(), task.id()));
-                        }
-                    }),
-                    ETUI.label(label).color(0xFF1F1F1F).weight(1f),
-                    ETUI.label(progress + "/" + task.maxProgress()).color(progressColor)
-            );
-        }
-
-        return ETUI.row(r -> r.gap(5).alignCross(Align.CENTER),
-                ETUI.label(task.id()).color(0xFF1F1F1F).weight(1f),
-                ETUI.label(progress + "/" + task.maxProgress()).color(progressColor)
-        );
     }
 
     private UIElement buildRewardRow(
@@ -824,10 +833,10 @@ public final class QuestScreen extends ETScreen {
         return ETUI.label(reward.typeId().toString()).color(0xFF1F1F1F);
     }
 
-    private void submitAllIncompleteTasks(Quest quest, QuestTeamData team) {
-        for (QuestTask task : quest.tasks()) {
-            if (!QuestStateEvaluator.isTaskCompleted(quest, task, team)) {
-                ClientPacketDistributor.sendToServer(new SubmitTaskPayload(quest.id(), task.id()));
+    private void submitAllIncompleteGroups(Quest quest, QuestTeamData team) {
+        for (TaskGroup group : quest.taskGroups()) {
+            if (!QuestStateEvaluator.isGroupCompleted(quest, group, team)) {
+                ClientPacketDistributor.sendToServer(new SubmitTaskPayload(quest.id(), group.id()));
             }
         }
     }

@@ -76,18 +76,18 @@ public final class DagAutoLayout {
             double[] xy = coords.get(q.id());
             updated.add(new Quest(
                     q.id(), xy[0], xy[1], q.size(), q.shape(), q.icon(), q.iconScale(),
-                    q.title(), q.subtitle(), q.description(),
-                    q.dependencies(), q.dependencyRequirement(), q.minRequiredDependencies(), q.minRequiredTasks(),
+                    q.title(), q.description(),
+                    q.dependencies(), q.dependencyRequirement(), q.minRequiredDependencies(),
                     q.hideUntilDepsComplete(), q.hideUntilDepsVisible(), q.hideDependencyLines(),
                     q.invisible(), q.invisibleUntilTasks(), q.optional(), q.canRepeat(), q.progressionMode(),
-                    q.disableToast(), q.hideTextUntilComplete(), q.tasks(), q.rewards()
+                    q.disableToast(), q.hideTextUntilComplete(), q.taskGroups(), q.rewards()
             ));
         }
 
         return new Chapter(
-                chapter.id(), chapter.group(), chapter.orderIndex(), chapter.title(), chapter.subtitle(),
+                chapter.id(), chapter.group(), chapter.orderIndex(), chapter.title(),
                 chapter.icon(), chapter.defaultQuestShape(), chapter.defaultHideDependencyLines(),
-                chapter.alwaysInvisible(), chapter.consumeItems(), chapter.autoPin(),
+                chapter.alwaysInvisible(), chapter.autoPin(),
                 chapter.images(), chapter.questLinks(), List.copyOf(updated)
         );
     }

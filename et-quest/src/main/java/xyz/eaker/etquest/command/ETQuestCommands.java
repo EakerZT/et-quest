@@ -23,7 +23,8 @@ public final class ETQuestCommands {
         dispatcher.register(Commands.literal("etquest")
                 .then(Commands.literal("reload")
                         .executes(ctx -> {
-                            QuestPackLoader.LoadOutcome outcome = QuestManager.getInstance().reloadFromDisk();
+                            QuestPackLoader.LoadOutcome outcome = QuestManager.getInstance()
+                                    .reloadFromDisk(ctx.getSource().getServer().registryAccess());
                             QuestProgressService.getInstance().broadcastQuestPack(ctx.getSource().getServer());
                             int chapters = outcome.snapshot().chapters().size();
                             int quests = outcome.snapshot().questsById().size();

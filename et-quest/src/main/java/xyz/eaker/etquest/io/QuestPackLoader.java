@@ -6,15 +6,17 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.RegistryOps;
 import xyz.eaker.etquest.ETQuestMod;
 import xyz.eaker.etquest.model.AutoClaimMode;
 import xyz.eaker.etquest.model.Chapter;
 import xyz.eaker.etquest.model.ChapterGroup;
 import xyz.eaker.etquest.model.DependencyRequirement;
 import xyz.eaker.etquest.model.IconRef;
-import xyz.eaker.etquest.model.MatchComponentsMode;
 import xyz.eaker.etquest.model.PackConfig;
 import xyz.eaker.etquest.model.ProgressionMode;
 import xyz.eaker.etquest.model.Quest;
@@ -24,8 +26,9 @@ import xyz.eaker.etquest.model.RewardTable;
 import xyz.eaker.etquest.model.TextRef;
 import xyz.eaker.etquest.reward.ItemReward;
 import xyz.eaker.etquest.reward.XpReward;
-import xyz.eaker.etquest.task.CheckmarkTask;
-import xyz.eaker.etquest.task.ItemTask;
+import xyz.eaker.etquest.task.CheckTaskGroup;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -41,7 +44,8 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * Reads and writes quest packs from disk using standard JSON + Minecraft {@link Codec}.
+ * Reads and writes quest packs from disk using standard JSON + Minecraft {@link Codec}
+ * with full {@link RegistryOps} support for MC 26.1.2 Data Components.
  */
 public final class QuestPackLoader {
     public static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -52,68 +56,52 @@ public final class QuestPackLoader {
     private QuestPackLoader() {
     }
 
+    public static DynamicOps<JsonElement> jsonOps(HolderLookup.Provider registries) {
+        return registries != null ? RegistryOps.create(JsonOps.INSTANCE, registries) : JsonOps.INSTANCE;
+    }
+
     public static LoadOutcome loadFromDirectory(Path rootDir) throws IOException {
+        return loadFromDirectory(rootDir, null);
+    }
+
+    public static LoadOutcome loadFromDirectory(Path rootDir, HolderLookup.Provider registries) throws IOException {
         Files.createDirectories(rootDir);
         Path packFile = rootDir.resolve("pack.json");
         Path groupsFile = rootDir.resolve("chapter_groups.json");
         Path tablesDir = rootDir.resolve("reward_tables");
         Path chaptersDir = rootDir.resolve("chapters");
-        Path langDir = rootDir.resolve("lang");
 
+        DynamicOps<JsonElement> ops = jsonOps(registries);
         MessageDigest digest = sha256();
 
         PackConfig config = Files.exists(packFile)
-                ? readJson(packFile, PackConfig.CODEC, digest)
+                ? readJson(packFile, PackConfig.CODEC, ops, digest)
                 : PackConfig.DEFAULT;
 
         List<ChapterGroup> groups = Files.exists(groupsFile)
-                ? readJson(groupsFile, ChapterGroup.File.CODEC, digest).groups()
+                ? readJson(groupsFile, ChapterGroup.File.CODEC, ops, digest).groups()
                 : List.of();
 
         List<RewardTable> rewardTables = new ArrayList<>();
         if (Files.isDirectory(tablesDir)) {
             for (Path file : listJsonFiles(tablesDir)) {
-                rewardTables.add(readJson(file, RewardTable.CODEC, digest));
+                rewardTables.add(readJson(file, RewardTable.CODEC, ops, digest));
             }
         }
 
         List<Chapter> chapters = new ArrayList<>();
         if (Files.isDirectory(chaptersDir)) {
             for (Path file : listJsonFiles(chaptersDir)) {
-                chapters.add(readJson(file, Chapter.CODEC, digest));
-            }
-        }
-
-        java.util.Map<String, java.util.Map<String, String>> translations = new java.util.LinkedHashMap<>();
-        if (Files.isDirectory(langDir)) {
-            for (Path file : listJsonFiles(langDir)) {
-                String name = file.getFileName().toString();
-                String locale = name.substring(0, name.length() - ".json".length()).toLowerCase(java.util.Locale.ROOT);
-                String content = Files.readString(file, StandardCharsets.UTF_8);
-                digest.update(("lang/" + name).getBytes(StandardCharsets.UTF_8));
-                digest.update(content.getBytes(StandardCharsets.UTF_8));
-                JsonElement parsed = JsonParser.parseString(content);
-                if (parsed.isJsonObject()) {
-                    java.util.Map<String, String> map = new java.util.LinkedHashMap<>();
-                    for (var entry : parsed.getAsJsonObject().entrySet()) {
-                        if (entry.getValue().isJsonPrimitive()) {
-                            map.put(entry.getKey(), entry.getValue().getAsString());
-                        }
-                    }
-                    translations.put(locale, map);
-                }
+                chapters.add(readJson(file, Chapter.CODEC, ops, digest));
             }
         }
 
         QuestValidationResult validation = QuestGraphValidator.validate(groups, rewardTables, chapters);
         String hash = HexFormat.of().formatHex(digest.digest());
-        QuestPackSnapshot snapshot = new QuestPackSnapshot(config, groups, rewardTables, chapters, hash, translations);
+        QuestPackSnapshot snapshot = new QuestPackSnapshot(config, groups, rewardTables, chapters, hash);
         return new LoadOutcome(snapshot, validation);
     }
 
-    /**
-     * Bootstraps a minimal example quest pack if {@code pack.json} does not yet exist.
-     */
     public static boolean bootstrapDemoPackIfEmpty(Path rootDir) throws IOException {
         Path packFile = rootDir.resolve("pack.json");
         Path chaptersDir = rootDir.resolve("chapters");
@@ -152,18 +140,16 @@ public final class QuestPackLoader {
                 Optional.of(QuestShape.RSQUARE),
                 IconRef.ofItem("minecraft:oak_log"), 1.0,
                 TextRef.ofString("First Wood"),
-                TextRef.ofString("Gather your first logs"),
                 List.of(TextRef.ofString("Chop down a tree and collect 4 logs to begin your journey.")),
                 List.of(),
                 DependencyRequirement.ALL_COMPLETED,
-                0, 0,
+                0,
                 false, false, false, false, 0,
                 false, false, ProgressionMode.DEFAULT, false, false,
-                List.of(new ItemTask(
-                        "get_logs",
-                        TextRef.ofString("Collect Logs"),
-                        ItemTask.ItemIngredientRef.ofTag(Identifier.parse("minecraft:logs")),
-                        4L, false, false, MatchComponentsMode.FUZZY, false
+                List.of(ItemTaskGroup.of(
+                        List.of(ResourceEntry.ofItemTag(Identifier.parse("minecraft:logs"), 4L)),
+                        false,
+                        false
                 )),
                 List.of(new XpReward("xp", 25, 0, false, AutoClaimMode.DEFAULT, false))
         );
@@ -174,21 +160,19 @@ public final class QuestPackLoader {
                 Optional.empty(),
                 IconRef.ofItem("minecraft:crafting_table"), 1.0,
                 TextRef.ofString("Crafting Table"),
-                TextRef.ofString("The heart of crafting"),
                 List.of(TextRef.ofString("Craft a Crafting Table. Hover the slot and press R to inspect recipes in JIV.")),
                 List.of("getting_started/welcome"),
                 DependencyRequirement.ALL_COMPLETED,
-                0, 0,
+                0,
                 false, false, false, false, 0,
                 false, false, ProgressionMode.DEFAULT, false, false,
                 List.of(
-                        new ItemTask(
-                                "craft_table",
-                                TextRef.ofString("Crafting Table"),
-                                ItemTask.ItemIngredientRef.ofItem(Identifier.parse("minecraft:crafting_table")),
-                                1L, false, false, MatchComponentsMode.FUZZY, false
+                        ItemTaskGroup.of(
+                                List.of(ResourceEntry.ofItem(Identifier.parse("minecraft:crafting_table"), 1L)),
+                                false,
+                                false
                         ),
-                        new CheckmarkTask("ack", TextRef.ofString("Ready to explore"), false)
+                        CheckTaskGroup.of(TextRef.ofString("Ready to explore"), false)
                 ),
                 List.of(new ItemReward(
                         "torches",
@@ -202,10 +186,9 @@ public final class QuestPackLoader {
                 "main_line",
                 0,
                 TextRef.ofString("Getting Started"),
-                List.of(TextRef.ofString("Basic survival and tools")),
                 IconRef.ofItem("minecraft:oak_sapling"),
                 Optional.of(QuestShape.RSQUARE),
-                false, false, false, false,
+                false, false, false,
                 List.of(),
                 List.of(),
                 List.of(q1, q2)
@@ -216,20 +199,24 @@ public final class QuestPackLoader {
     }
 
     public static <T> void writeJson(Path file, Codec<T> codec, T value) throws IOException {
+        writeJson(file, codec, value, null);
+    }
+
+    public static <T> void writeJson(Path file, Codec<T> codec, T value, HolderLookup.Provider registries) throws IOException {
         Files.createDirectories(file.getParent());
-        DataResult<JsonElement> encoded = codec.encodeStart(JsonOps.INSTANCE, value);
+        DataResult<JsonElement> encoded = codec.encodeStart(jsonOps(registries), value);
         JsonElement element = encoded.getOrThrow(msg -> new IllegalStateException("Failed to encode " + file + ": " + msg));
         Files.writeString(file, GSON.toJson(element) + "\n", StandardCharsets.UTF_8);
     }
 
-    public static <T> T readJson(Path file, Codec<T> codec, MessageDigest digest) throws IOException {
+    public static <T> T readJson(Path file, Codec<T> codec, DynamicOps<JsonElement> ops, MessageDigest digest) throws IOException {
         String content = Files.readString(file, StandardCharsets.UTF_8);
         if (digest != null) {
             digest.update(file.getFileName().toString().getBytes(StandardCharsets.UTF_8));
             digest.update(content.getBytes(StandardCharsets.UTF_8));
         }
         JsonElement element = JsonParser.parseString(content);
-        DataResult<T> decoded = codec.parse(JsonOps.INSTANCE, element);
+        DataResult<T> decoded = codec.parse(ops, element);
         return decoded.getOrThrow(msg -> new IllegalArgumentException("Failed to parse " + file + ": " + msg));
     }
 

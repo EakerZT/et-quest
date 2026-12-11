@@ -4,64 +4,88 @@ import xyz.eaker.etquest.model.ProgressionMode;
 import xyz.eaker.etquest.model.Quest;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.reward.QuestReward;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Pure, deterministic state machine evaluating quest visibility, unlock state, task progress, and rewards.
+ * Pure, deterministic state machine evaluating quest visibility, unlock state, task group progress, and rewards.
  */
 public final class QuestStateEvaluator {
     private QuestStateEvaluator() {
     }
 
-    public static boolean isTaskCompleted(Quest quest, QuestTask task, QuestTeamData team) {
+    public static String entryKey(String groupId, int entryIndex) {
+        return groupId + ":" + entryIndex;
+    }
+
+    public static long getEntryProgress(Quest quest, ItemTaskGroup group, int entryIndex, QuestTeamData team) {
+        ResourceEntry entry = group.entries().get(entryIndex);
+        if (team.isQuestCompleted(quest.id())) {
+            return entry.requiredAmount();
+        }
+        return Math.min(entry.requiredAmount(), team.getTaskProgress(quest.id(), entryKey(group.id(), entryIndex)));
+    }
+
+    public static boolean isEntryCompleted(Quest quest, ItemTaskGroup group, int entryIndex, QuestTeamData team) {
+        ResourceEntry entry = group.entries().get(entryIndex);
+        return getEntryProgress(quest, group, entryIndex, team) >= entry.requiredAmount();
+    }
+
+    public static boolean isGroupCompleted(Quest quest, TaskGroup group, QuestTeamData team) {
         if (team.isQuestCompleted(quest.id())) {
             return true;
         }
-        return team.getTaskProgress(quest.id(), task.id()) >= task.maxProgress();
+        if (group instanceof ItemTaskGroup itemGroup) {
+            for (int i = 0; i < itemGroup.entries().size(); i++) {
+                ResourceEntry entry = itemGroup.entries().get(i);
+                if (team.getTaskProgress(quest.id(), entryKey(group.id(), i)) < entry.requiredAmount()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return team.getTaskProgress(quest.id(), group.id()) >= 1L;
     }
 
-    public static int completedRequiredTaskCount(Quest quest, QuestTeamData team) {
+    public static int completedRequiredGroupCount(Quest quest, QuestTeamData team) {
         int count = 0;
-        for (QuestTask task : quest.tasks()) {
-            if (!task.optionalTask() && isTaskCompleted(quest, task, team)) {
+        for (TaskGroup group : quest.taskGroups()) {
+            if (!group.optional() && isGroupCompleted(quest, group, team)) {
                 count++;
             }
         }
         return count;
     }
 
-    public static boolean areAllRequiredTasksCompleted(Quest quest, QuestTeamData team) {
-        if (quest.tasks().isEmpty()) {
-            return true;
-        }
-        int requiredTotal = 0;
-        int completed = 0;
-        for (QuestTask task : quest.tasks()) {
-            if (!task.optionalTask()) {
-                requiredTotal++;
-                if (team.getTaskProgress(quest.id(), task.id()) >= task.maxProgress()) {
-                    completed++;
-                }
+    /**
+     * Checks all non-optional task groups. Optional groups are skipped.
+     * If a quest has no required groups, it is immediately considered completable.
+     */
+    public static boolean areAllRequiredGroupsCompleted(Quest quest, QuestTeamData team) {
+        for (TaskGroup group : quest.taskGroups()) {
+            if (!group.optional() && !isGroupCompleted(quest, group, team)) {
+                return false;
             }
         }
-        if (requiredTotal == 0) {
-            return true;
-        }
-        int threshold = quest.minRequiredTasks() > 0
-                ? Math.min(quest.minRequiredTasks(), requiredTotal)
-                : requiredTotal;
-        return completed >= threshold;
+        return true;
     }
 
     public static boolean isQuestStarted(Quest quest, QuestTeamData team) {
         if (team.isQuestCompleted(quest.id())) {
             return true;
         }
-        for (QuestTask task : quest.tasks()) {
-            if (team.getTaskProgress(quest.id(), task.id()) > 0L) {
+        for (TaskGroup group : quest.taskGroups()) {
+            if (group instanceof ItemTaskGroup itemGroup) {
+                for (int i = 0; i < itemGroup.entries().size(); i++) {
+                    if (team.getTaskProgress(quest.id(), entryKey(group.id(), i)) > 0L) {
+                        return true;
+                    }
+                }
+            } else if (team.getTaskProgress(quest.id(), group.id()) > 0L) {
                 return true;
             }
         }
@@ -131,7 +155,7 @@ public final class QuestStateEvaluator {
             }
             if (quest.invisible()) {
                 int threshold = Math.max(1, quest.invisibleUntilTasks());
-                int done = completedRequiredTaskCount(quest, team);
+                int done = completedRequiredGroupCount(quest, team);
                 if (done < threshold) {
                     return false;
                 }
@@ -187,11 +211,6 @@ public final class QuestStateEvaluator {
         return QuestStatus.AVAILABLE;
     }
 
-    /**
-     * Checks if a quest now meets completion criteria and marks it completed if so.
-     *
-     * @return true if the quest newly transitioned to completed
-     */
     public static boolean checkAndCompleteQuest(QuestPackSnapshot snapshot, Quest quest, QuestTeamData team, long nowMillis) {
         if (team.isQuestCompleted(quest.id())) {
             return false;
@@ -199,16 +218,13 @@ public final class QuestStateEvaluator {
         if (!areDependenciesMet(snapshot, quest, team)) {
             return false;
         }
-        if (areAllRequiredTasksCompleted(quest, team)) {
+        if (areAllRequiredGroupsCompleted(quest, team)) {
             team.markQuestCompleted(quest.id(), nowMillis);
             return true;
         }
         return false;
     }
 
-    /**
-     * If a quest is repeatable and all rewards have been claimed, resets its progress.
-     */
     public static boolean resetRepeatableIfAllClaimed(Quest quest, QuestTeamData team, PlayerQuestData player) {
         if (!quest.canRepeat() || !team.isQuestCompleted(quest.id())) {
             return false;

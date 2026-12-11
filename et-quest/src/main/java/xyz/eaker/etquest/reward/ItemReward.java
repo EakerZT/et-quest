@@ -3,12 +3,13 @@ package xyz.eaker.etquest.reward;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.resources.Identifier;
 import xyz.eaker.etquest.ETQuestMod;
 import xyz.eaker.etquest.model.AutoClaimMode;
 
 /**
- * Fixed item stack reward with optional random bonus count.
+ * Fixed item stack reward with optional {@link DataComponentPatch} and random bonus count.
  */
 public record ItemReward(
         String id,
@@ -20,10 +21,15 @@ public record ItemReward(
 ) implements QuestReward {
     public static final Identifier TYPE_ID = ETQuestMod.id("item");
 
-    public record ItemRewardSpec(Identifier id, int count) {
+    public record ItemRewardSpec(Identifier id, int count, DataComponentPatch components) {
+        public ItemRewardSpec(Identifier id, int count) {
+            this(id, count, DataComponentPatch.EMPTY);
+        }
+
         public static final Codec<ItemRewardSpec> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Identifier.CODEC.fieldOf("id").forGetter(ItemRewardSpec::id),
-                Codec.INT.optionalFieldOf("count", 1).forGetter(ItemRewardSpec::count)
+                Codec.INT.optionalFieldOf("count", 1).forGetter(ItemRewardSpec::count),
+                DataComponentPatch.CODEC.optionalFieldOf("components", DataComponentPatch.EMPTY).forGetter(ItemRewardSpec::components)
         ).apply(instance, ItemRewardSpec::new));
     }
 

@@ -34,7 +34,7 @@ import { QuestNode } from './components/QuestNode';
 import { InspectorPanel } from './components/InspectorPanel';
 import { LangModal } from './components/LangModal';
 import { NewQuestModal } from './components/NewQuestModal';
-import { ChapterGroupsModal } from './components/ChapterGroupsModal';
+import { ChapterGroupsModal, type ChapterOrderUpdate } from './components/ChapterGroupsModal';
 import { ChapterEditModal } from './components/ChapterEditModal';
 import { NewChapterModal } from './components/NewChapterModal';
 
@@ -67,6 +67,7 @@ export function App() {
   const [langModalOpen, setLangModalOpen] = useState(false);
   const [newQuestModalOpen, setNewQuestModalOpen] = useState(false);
   const [newChapterModalOpen, setNewChapterModalOpen] = useState(false);
+  const [newChapterInitialGroup, setNewChapterInitialGroup] = useState<string | undefined>(undefined);
   const [groupsModalOpen, setGroupsModalOpen] = useState(false);
   const [editingChapter, setEditingChapter] = useState<Chapter | null>(null);
 
@@ -436,24 +437,46 @@ export function App() {
     await loadPackAndChapter();
   };
 
+  const openNewChapterModal = (groupId?: string) => {
+    setNewChapterInitialGroup(groupId);
+    setNewChapterModalOpen(true);
+  };
+
+  const openNewQuestForChapter = async (chapterId: string) => {
+    if (chapter?.id !== chapterId) {
+      await loadPackAndChapter(chapterId);
+    }
+    setNewQuestModalOpen(true);
+  };
+
   const handleSaveGroupsModal = async (
     nextGroups: ChapterGroup[],
     nextZh: Record<string, string>,
-    nextEn: Record<string, string>
+    nextEn: Record<string, string>,
+    chapterUpdates: ChapterOrderUpdate[]
   ) => {
     await Promise.all([api.putLang('zh_cn', nextZh), api.putLang('en_us', nextEn)]);
     await api.putPack({ chapter_groups: nextGroups });
+    for (const upd of chapterUpdates) {
+      const fullCh =
+        chapter?.id === upd.id ? chapter : normalizeChapter(await api.getChapter(upd.id));
+      const patched: Chapter = { ...fullCh, group: upd.group, order_index: upd.order_index };
+      await api.putChapter(patched);
+      if (chapter?.id === upd.id) {
+        setChapter(patched);
+      }
+    }
     setZhCn(nextZh);
     setEnUs(nextEn);
     const updatedPack = await api.getPack();
     setPack(updatedPack);
     setStatus({
       kind: 'ok',
-      text: uiLang === 'zh' ? '章节组已保存并热重载' : 'Saved chapter groups & reloaded',
+      text: uiLang === 'zh' ? '章节组与章节顺序已保存并热重载' : 'Saved chapter groups & ordering',
     });
   };
 
-  const saveChapter = async () => {
+  const saveChapter = useCallback(async () => {
     if (!chapter) return;
     try {
       const res = await api.putChapter(chapter);
@@ -470,7 +493,19 @@ export function App() {
     } catch (err) {
       setStatus({ kind: 'error', text: (err as Error).message });
     }
-  };
+  }, [chapter, zhCn, enUs, uiLang]);
+
+  // Intercept Ctrl+S / Cmd+S to save & hot-reload instead of browser Save Page dialog
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveChapter();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saveChapter]);
 
   const handleSaveLangModal = async (nextZh: Record<string, string>, nextEn: Record<string, string>) => {
     await Promise.all([api.putLang('zh_cn', nextZh), api.putLang('en_us', nextEn)]);
@@ -540,8 +575,11 @@ export function App() {
           {t(uiLang, 'brand')}
         </div>
 
-        <button className="btn" onClick={() => setNewQuestModalOpen(true)} disabled={!chapter}>
-          <Plus size={14} /> {t(uiLang, 'addQuest')}
+        <button className="btn" onClick={() => setGroupsModalOpen(true)}>
+          <FolderKanban size={14} /> {uiLang === 'zh' ? '管理章节组' : 'Groups'}
+        </button>
+        <button className="btn" onClick={() => openNewChapterModal(undefined)}>
+          <FolderPlus size={14} /> {t(uiLang, 'newChapter')}
         </button>
         <button className="btn" onClick={runAutoLayout} disabled={!chapter}>
           <LayoutGrid size={14} /> {t(uiLang, 'autoLayout')}
@@ -587,18 +625,6 @@ export function App() {
         <aside className="sidebar-left">
           <div className="section-title">
             <span>{t(uiLang, 'chapters')}</span>
-            <div style={{ display: 'flex', gap: 4 }}>
-              <button
-                className="btn btn-sm"
-                onClick={() => setGroupsModalOpen(true)}
-                title={uiLang === 'zh' ? '管理章节组' : 'Manage Chapter Groups'}
-              >
-                <FolderKanban size={12} />
-              </button>
-              <button className="btn btn-sm" onClick={() => setNewChapterModalOpen(true)} title={t(uiLang, 'newChapter')}>
-                <FolderPlus size={12} />
-              </button>
-            </div>
           </div>
 
           {/* Grouped chapters */}
@@ -608,6 +634,14 @@ export function App() {
               <div key={group.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <div className="group-header">
                   <span>▾ {resolveText(group.title) || group.id}</span>
+                  <button
+                    className="btn btn-sm"
+                    style={{ padding: '1px 5px' }}
+                    onClick={() => openNewChapterModal(group.id)}
+                    title={uiLang === 'zh' ? `在「${resolveText(group.title) || group.id}」下新建章节` : 'New Chapter in Group'}
+                  >
+                    <Plus size={11} />
+                  </button>
                 </div>
                 {inGroup.map((ch) => (
                   <div key={ch.id} className={`chapter-row ${chapter?.id === ch.id ? 'active' : ''}`}>
@@ -622,24 +656,37 @@ export function App() {
                     >
                       <Settings2 size={11} />
                     </button>
+                    <button
+                      className="btn btn-sm chapter-edit-btn"
+                      onClick={() => openNewQuestForChapter(ch.id)}
+                      title={t(uiLang, 'addQuest')}
+                    >
+                      <Plus size={11} />
+                    </button>
                   </div>
                 ))}
               </div>
             );
           })}
 
-          {/* Ungrouped chapters */}
+          {/* Ungrouped / Orphaned chapters */}
           {(() => {
             const groupIds = new Set((pack?.chapter_groups ?? []).map((g) => g.id));
             const ungrouped = (pack?.chapters ?? []).filter((ch) => !ch.group || !groupIds.has(ch.group));
             if (ungrouped.length === 0) return null;
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {(pack?.chapter_groups?.length ?? 0) > 0 && (
-                  <div className="group-header">
-                    <span>▾ {uiLang === 'zh' ? '未分组' : 'Ungrouped'}</span>
-                  </div>
-                )}
+                <div className="group-header">
+                  <span>▾ {uiLang === 'zh' ? '孤立 / 未分组' : 'Orphaned / Ungrouped'}</span>
+                  <button
+                    className="btn btn-sm"
+                    style={{ padding: '1px 5px' }}
+                    onClick={() => openNewChapterModal('')}
+                    title={uiLang === 'zh' ? '新建未分组章节' : 'New Ungrouped Chapter'}
+                  >
+                    <Plus size={11} />
+                  </button>
+                </div>
                 {ungrouped.map((ch) => (
                   <div key={ch.id} className={`chapter-row ${chapter?.id === ch.id ? 'active' : ''}`}>
                     <button className="chapter-select-btn" onClick={() => loadPackAndChapter(ch.id)}>
@@ -652,6 +699,13 @@ export function App() {
                       title={uiLang === 'zh' ? '编辑章节' : 'Edit Chapter'}
                     >
                       <Settings2 size={11} />
+                    </button>
+                    <button
+                      className="btn btn-sm chapter-edit-btn"
+                      onClick={() => openNewQuestForChapter(ch.id)}
+                      title={t(uiLang, 'addQuest')}
+                    >
+                      <Plus size={11} />
                     </button>
                   </div>
                 ))}
@@ -744,6 +798,7 @@ export function App() {
           uiLang={uiLang}
           packLocale={packLocale}
           groups={pack?.chapter_groups ?? []}
+          initialGroupId={newChapterInitialGroup}
           existingIds={new Set((pack?.chapters ?? []).map((c) => c.id))}
           onCreate={handleCreateChapter}
           onClose={() => setNewChapterModalOpen(false)}
@@ -755,8 +810,10 @@ export function App() {
           uiLang={uiLang}
           packLocale={packLocale}
           groups={pack?.chapter_groups ?? []}
+          chapters={pack?.chapters ?? []}
           zhCn={zhCn}
           enUs={enUs}
+          resolveText={resolveText}
           onSave={handleSaveGroupsModal}
           onClose={() => setGroupsModalOpen(false)}
         />

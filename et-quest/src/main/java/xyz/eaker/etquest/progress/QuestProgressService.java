@@ -1,6 +1,9 @@
 package xyz.eaker.etquest.progress;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -9,12 +12,18 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.network.PacketDistributor;
 import xyz.eaker.etquest.ETQuestMod;
 import xyz.eaker.etquest.io.QuestManager;
 import xyz.eaker.etquest.model.Chapter;
+import xyz.eaker.etquest.model.MatchComponentsMode;
 import xyz.eaker.etquest.model.Quest;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.model.RewardTable;
@@ -28,18 +37,25 @@ import xyz.eaker.etquest.reward.ChoiceReward;
 import xyz.eaker.etquest.reward.ItemReward;
 import xyz.eaker.etquest.reward.QuestReward;
 import xyz.eaker.etquest.reward.XpReward;
-import xyz.eaker.etquest.task.CheckmarkTask;
-import xyz.eaker.etquest.task.ItemTask;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.BiomeTaskGroup;
+import xyz.eaker.etquest.task.CheckTaskGroup;
+import xyz.eaker.etquest.task.DimensionTaskGroup;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Authoritative server-side service executing task detection, submission, reward claiming, and sync.
+ * Authoritative server-side service executing task group detection (item/fluid with Data Components,
+ * dimension, biome, check), partial cumulative submission, reward claiming, and delta sync.
  */
 public final class QuestProgressService {
     private static final QuestProgressService INSTANCE = new QuestProgressService();
@@ -54,8 +70,10 @@ public final class QuestProgressService {
     }
 
     public void syncAllToPlayer(ServerPlayer player) {
+        MinecraftServer server = player.level().getServer();
         QuestPackSnapshot snapshot = QuestManager.getInstance().snapshot();
-        PacketDistributor.sendToPlayer(player, SyncQuestPackPayload.fromSnapshot(snapshot));
+        PacketDistributor.sendToPlayer(player, SyncQuestPackPayload.fromSnapshot(
+                snapshot, server != null ? server.registryAccess() : null));
         syncProgressToPlayer(player);
     }
 
@@ -71,14 +89,15 @@ public final class QuestProgressService {
     }
 
     public void broadcastQuestPack(MinecraftServer server) {
-        SyncQuestPackPayload payload = SyncQuestPackPayload.fromSnapshot(QuestManager.getInstance().snapshot());
+        SyncQuestPackPayload payload = SyncQuestPackPayload.fromSnapshot(
+                QuestManager.getInstance().snapshot(), server.registryAccess());
         PacketDistributor.sendToAllPlayers(payload);
     }
 
     /**
-     * Evaluates non-consumed {@link ItemTask}s against the player's inventory using the inverted index.
+     * Evaluates non-consumed item entries, dimension groups, and biome groups for a player.
      */
-    public void checkInventoryTasks(ServerPlayer player) {
+    public void checkPlayerTasks(ServerPlayer player) {
         MinecraftServer server = player.level().getServer();
         if (server == null) {
             return;
@@ -88,55 +107,74 @@ public final class QuestProgressService {
             return;
         }
         QuestTaskIndex index = taskIndex.get();
-        Inventory inv = player.getInventory();
-        Set<QuestTaskIndex.ItemTaskBinding> candidates = new HashSet<>();
+        QuestProgressSavedData saved = QuestProgressSavedData.get(server);
+        QuestTeamData team = saved.getOrCreateTeamForPlayer(player.getUUID(), player.getName().getString());
 
+        // 1. Non-consumed item entries via inverted index
+        Inventory inv = player.getInventory();
+        Set<QuestTaskIndex.ItemEntryBinding> itemCandidates = new HashSet<>();
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack stack = inv.getItem(i);
-            if (stack.isEmpty()) {
-                continue;
-            }
+            if (stack.isEmpty()) continue;
             Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            candidates.addAll(index.findByItem(itemId));
+            itemCandidates.addAll(index.findByItem(itemId));
         }
-        // Also check tag-based bindings when present
         if (!index.allItemTagBindings().isEmpty()) {
             for (var entry : index.allItemTagBindings().entrySet()) {
                 TagKey<Item> tagKey = TagKey.create(Registries.ITEM, entry.getKey());
                 for (int i = 0; i < inv.getContainerSize(); i++) {
                     ItemStack stack = inv.getItem(i);
                     if (!stack.isEmpty() && stack.is(tagKey)) {
-                        candidates.addAll(entry.getValue());
+                        itemCandidates.addAll(entry.getValue());
                         break;
                     }
                 }
             }
         }
-
-        if (candidates.isEmpty()) {
-            return;
+        for (QuestTaskIndex.ItemEntryBinding binding : itemCandidates) {
+            if (binding.group().consume()) continue;
+            if (!QuestStateEvaluator.canStartTasks(snapshot, binding.quest(), team)) continue;
+            String key = QuestStateEvaluator.entryKey(binding.group().id(), binding.entryIndex());
+            long current = team.getTaskProgress(binding.quest().id(), key);
+            long target = binding.entry().requiredAmount();
+            if (current >= target) continue;
+            long found = countMatchingItems(inv, binding.entry());
+            long next = Math.min(target, Math.max(current, found));
+            if (next > current) {
+                updateProgressKey(server, player, saved, snapshot, team, binding.quest(), key, next);
+            }
         }
 
-        QuestProgressSavedData saved = QuestProgressSavedData.get(server);
-        QuestTeamData team = saved.getOrCreateTeamForPlayer(player.getUUID(), player.getName().getString());
+        // 2. Dimension groups
+        Identifier currentDim = player.level().dimension().identifier();
+        for (QuestTaskIndex.DimensionBinding binding : index.findByDimension(currentDim)) {
+            if (!QuestStateEvaluator.canStartTasks(snapshot, binding.quest(), team)) continue;
+            String key = binding.group().id();
+            if (team.getTaskProgress(binding.quest().id(), key) < 1L) {
+                updateProgressKey(server, player, saved, snapshot, team, binding.quest(), key, 1L);
+            }
+        }
 
-        for (QuestTaskIndex.ItemTaskBinding binding : candidates) {
-            Quest quest = binding.quest();
-            ItemTask task = binding.task();
-            if (task.consumeItems() || task.onlyFromCrafting()) {
-                continue;
-            }
-            if (!QuestStateEvaluator.canStartTasks(snapshot, quest, team)) {
-                continue;
-            }
-            long current = team.getTaskProgress(quest.id(), task.id());
-            if (current >= task.maxProgress()) {
-                continue;
-            }
-            long found = countMatchingItems(inv, task);
-            long next = Math.min(task.maxProgress(), Math.max(current, found));
-            if (next > current) {
-                updateTaskProgress(server, player, saved, snapshot, team, quest, task, next);
+        // 3. Biome groups
+        List<QuestTaskIndex.BiomeBinding> biomeBindings = index.allBiomeBindings();
+        if (!biomeBindings.isEmpty()) {
+            Holder<Biome> currentBiome = player.level().getBiome(player.blockPosition());
+            Identifier currentBiomeId = currentBiome.unwrapKey().map(k -> k.identifier()).orElse(null);
+            for (QuestTaskIndex.BiomeBinding binding : biomeBindings) {
+                if (!QuestStateEvaluator.canStartTasks(snapshot, binding.quest(), team)) continue;
+                String key = binding.group().id();
+                if (team.getTaskProgress(binding.quest().id(), key) >= 1L) continue;
+                BiomeTaskGroup bg = binding.group();
+                boolean matched = false;
+                if (bg.biome().isPresent() && bg.biome().get().equals(currentBiomeId)) {
+                    matched = true;
+                } else if (bg.biomeTag().isPresent()) {
+                    TagKey<Biome> tagKey = TagKey.create(Registries.BIOME, bg.biomeTag().get());
+                    matched = currentBiome.is(tagKey);
+                }
+                if (matched) {
+                    updateProgressKey(server, player, saved, snapshot, team, binding.quest(), key, 1L);
+                }
             }
         }
     }
@@ -151,8 +189,8 @@ public final class QuestProgressService {
         if (quest == null) {
             return;
         }
-        QuestTask task = quest.findTask(payload.taskId()).orElse(null);
-        if (task == null) {
+        TaskGroup group = quest.findTaskGroup(payload.taskId()).orElse(null);
+        if (group == null) {
             return;
         }
 
@@ -162,27 +200,47 @@ public final class QuestProgressService {
             return;
         }
 
-        long current = team.getTaskProgress(quest.id(), task.id());
-        if (current >= task.maxProgress()) {
-            return;
-        }
-
-        if (task instanceof CheckmarkTask) {
-            updateTaskProgress(server, player, saved, snapshot, team, quest, task, 1L);
-        } else if (task instanceof ItemTask itemTask) {
-            long needed = itemTask.maxProgress() - current;
-            if (itemTask.consumeItems()) {
-                long consumed = consumeMatchingItems(player.getInventory(), itemTask, needed);
-                if (consumed > 0L) {
-                    updateTaskProgress(server, player, saved, snapshot, team, quest, task, current + consumed);
+        if (group instanceof CheckTaskGroup) {
+            if (team.getTaskProgress(quest.id(), group.id()) < 1L) {
+                updateProgressKey(server, player, saved, snapshot, team, quest, group.id(), 1L);
+            }
+        } else if (group instanceof ItemTaskGroup itemGroup) {
+            for (int i = 0; i < itemGroup.entries().size(); i++) {
+                ResourceEntry entry = itemGroup.entries().get(i);
+                String key = QuestStateEvaluator.entryKey(itemGroup.id(), i);
+                long current = team.getTaskProgress(quest.id(), key);
+                long target = entry.requiredAmount();
+                if (current >= target) {
+                    continue;
                 }
-            } else {
-                long found = countMatchingItems(player.getInventory(), itemTask);
-                long next = Math.min(itemTask.maxProgress(), Math.max(current, found));
-                if (next > current) {
-                    updateTaskProgress(server, player, saved, snapshot, team, quest, task, next);
+                long needed = target - current;
+                if (entry.kind() == ResourceEntry.Kind.ITEM) {
+                    if (itemGroup.consume()) {
+                        long consumed = consumeMatchingItems(player.getInventory(), entry, needed);
+                        if (consumed > 0L) {
+                            updateProgressKey(server, player, saved, snapshot, team, quest, key, current + consumed);
+                        }
+                    } else {
+                        long found = countMatchingItems(player.getInventory(), entry);
+                        long next = Math.min(target, Math.max(current, found));
+                        if (next > current) {
+                            updateProgressKey(server, player, saved, snapshot, team, quest, key, next);
+                        }
+                    }
+                } else if (entry.kind() == ResourceEntry.Kind.FLUID) {
+                    long delta = itemGroup.consume()
+                            ? consumeMatchingFluidBuckets(player, entry, needed)
+                            : countMatchingFluidBuckets(player.getInventory(), entry);
+                    long next = itemGroup.consume()
+                            ? Math.min(target, current + delta)
+                            : Math.min(target, Math.max(current, delta));
+                    if (next > current) {
+                        updateProgressKey(server, player, saved, snapshot, team, quest, key, next);
+                    }
                 }
             }
+        } else if (group instanceof DimensionTaskGroup || group instanceof BiomeTaskGroup) {
+            checkPlayerTasks(player);
         }
     }
 
@@ -244,22 +302,22 @@ public final class QuestProgressService {
         ));
     }
 
-    private void updateTaskProgress(
+    private void updateProgressKey(
             MinecraftServer server,
             ServerPlayer actor,
             QuestProgressSavedData saved,
             QuestPackSnapshot snapshot,
             QuestTeamData team,
             Quest quest,
-            QuestTask task,
+            String progressKey,
             long newValue
     ) {
-        team.setTaskProgress(quest.id(), task.id(), newValue);
+        team.setTaskProgress(quest.id(), progressKey, newValue);
         saved.markDirty();
         sendDeltaToTeam(server, team, new SyncProgressDeltaPayload(
                 SyncProgressDeltaPayload.Kind.TASK_PROGRESS,
                 quest.id(),
-                task.id(),
+                progressKey,
                 newValue
         ));
 
@@ -340,7 +398,11 @@ public final class QuestProgressService {
             }
             int bonus = itemReward.randomBonus() > 0 ? player.getRandom().nextInt(itemReward.randomBonus() + 1) : 0;
             int total = Math.max(1, itemReward.item().count() + bonus);
-            giveItemStack(player, new ItemStack(item, total));
+            ItemStack stack = new ItemStack(item, total);
+            if (!itemReward.item().components().isEmpty()) {
+                stack.applyComponents(itemReward.item().components());
+            }
+            giveItemStack(player, stack);
             return true;
         }
         if (reward instanceof XpReward xpReward) {
@@ -369,22 +431,22 @@ public final class QuestProgressService {
         }
     }
 
-    private static long countMatchingItems(Inventory inv, ItemTask task) {
+    private static long countMatchingItems(Inventory inv, ResourceEntry entry) {
         long total = 0L;
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack stack = inv.getItem(i);
-            if (!stack.isEmpty() && matchesItemTask(stack, task)) {
+            if (!stack.isEmpty() && matchesItemEntry(stack, entry)) {
                 total += stack.getCount();
             }
         }
         return total;
     }
 
-    private static long consumeMatchingItems(Inventory inv, ItemTask task, long needed) {
+    private static long consumeMatchingItems(Inventory inv, ResourceEntry entry, long needed) {
         long remaining = needed;
         for (int i = 0; i < inv.getContainerSize() && remaining > 0L; i++) {
             ItemStack stack = inv.getItem(i);
-            if (!stack.isEmpty() && matchesItemTask(stack, task)) {
+            if (!stack.isEmpty() && matchesItemEntry(stack, entry)) {
                 int take = (int) Math.min(remaining, stack.getCount());
                 stack.shrink(take);
                 remaining -= take;
@@ -396,14 +458,89 @@ public final class QuestProgressService {
         return needed - remaining;
     }
 
-    private static boolean matchesItemTask(ItemStack stack, ItemTask task) {
-        if (task.ingredient().item().isPresent()) {
+    public static boolean matchesItemEntry(ItemStack stack, ResourceEntry entry) {
+        boolean baseMatch = false;
+        if (entry.item().isPresent()) {
             Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            return task.ingredient().item().get().equals(itemId);
+            baseMatch = entry.item().get().equals(itemId);
+        } else if (entry.tag().isPresent()) {
+            TagKey<Item> tagKey = TagKey.create(Registries.ITEM, entry.tag().get());
+            baseMatch = stack.is(tagKey);
         }
-        if (task.ingredient().tag().isPresent()) {
-            TagKey<Item> tagKey = TagKey.create(Registries.ITEM, task.ingredient().tag().get());
-            return stack.is(tagKey);
+        if (!baseMatch) {
+            return false;
+        }
+        return matchesComponents(stack, entry.components(), entry.matchComponents());
+    }
+
+    public static boolean matchesComponents(ItemStack stack, DataComponentPatch required, MatchComponentsMode mode) {
+        if (mode == MatchComponentsMode.IGNORE) {
+            return true;
+        }
+        if (required == null || required.isEmpty()) {
+            return mode != MatchComponentsMode.STRICT || stack.getComponentsPatch().isEmpty();
+        }
+        if (mode == MatchComponentsMode.STRICT) {
+            return stack.getComponentsPatch().equals(required);
+        }
+        // FUZZY: every explicitly required component in the patch must match on the stack
+        for (Map.Entry<DataComponentType<?>, Optional<?>> e : required.entrySet()) {
+            DataComponentType<?> type = e.getKey();
+            Optional<?> expected = e.getValue();
+            if (expected.isPresent()) {
+                if (!Objects.equals(stack.get(type), expected.get())) {
+                    return false;
+                }
+            } else if (stack.has(type)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static long countMatchingFluidBuckets(Inventory inv, ResourceEntry entry) {
+        long totalMb = 0L;
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack stack = inv.getItem(i);
+            if (!stack.isEmpty() && stack.getItem() instanceof BucketItem bucket && matchesFluid(bucket.content, entry)) {
+                totalMb += 1000L * stack.getCount();
+            }
+        }
+        return totalMb;
+    }
+
+    private static long consumeMatchingFluidBuckets(ServerPlayer player, ResourceEntry entry, long neededMb) {
+        Inventory inv = player.getInventory();
+        long bucketsNeeded = neededMb / 1000L;
+        if (bucketsNeeded <= 0L) {
+            return 0L;
+        }
+        long consumedBuckets = 0L;
+        for (int i = 0; i < inv.getContainerSize() && consumedBuckets < bucketsNeeded; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (!stack.isEmpty() && stack.getItem() instanceof BucketItem bucket && matchesFluid(bucket.content, entry)) {
+                int take = (int) Math.min(bucketsNeeded - consumedBuckets, stack.getCount());
+                stack.shrink(take);
+                consumedBuckets += take;
+                giveItemStack(player, new ItemStack(Items.BUCKET, take));
+            }
+        }
+        if (consumedBuckets > 0L) {
+            inv.setChanged();
+        }
+        return consumedBuckets * 1000L;
+    }
+
+    private static boolean matchesFluid(Fluid fluid, ResourceEntry entry) {
+        if (fluid == null || fluid == Fluids.EMPTY) {
+            return false;
+        }
+        if (entry.fluid().isPresent()) {
+            return entry.fluid().get().equals(BuiltInRegistries.FLUID.getKey(fluid));
+        }
+        if (entry.fluidTag().isPresent()) {
+            TagKey<Fluid> tagKey = TagKey.create(Registries.FLUID, entry.fluidTag().get());
+            return fluid.builtInRegistryHolder().is(tagKey);
         }
         return false;
     }

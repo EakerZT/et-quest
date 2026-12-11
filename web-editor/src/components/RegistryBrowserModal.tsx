@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
-import { api } from '../api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Backpack, RefreshCw, Search, X } from 'lucide-react';
+import { api, type PlayerInventoryResponse } from '../api';
 import { t, type UiLang } from '../i18n';
 import type { RegistryEntry } from '../types';
 import { McIcon } from './McIcon';
@@ -20,11 +20,23 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
   const [entries, setEntries] = useState<RegistryEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [inventory, setInventory] = useState<PlayerInventoryResponse | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const loadInventory = useCallback(async () => {
+    if (kind !== 'item' && kind !== 'fluid') return;
+    try {
+      const inv = await api.getPlayerInventory();
+      setInventory(inv);
+    } catch {
+      setInventory(null);
+    }
+  }, [kind]);
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+    loadInventory();
+  }, [loadInventory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,6 +135,78 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
         </div>
 
         <div className="modal-body">
+          {isVisualGrid && inventory && (() => {
+            const rawList = kind === 'fluid' ? inventory.fluids : inventory.items;
+            const qLower = query.trim().toLowerCase();
+            const filtered = rawList.filter(
+              (e) =>
+                !qLower ||
+                e.id.toLowerCase().includes(qLower) ||
+                (e.name ?? '').toLowerCase().includes(qLower)
+            );
+            return (
+              <div style={{ marginBottom: 14 }}>
+                <div className="section-title" style={{ marginBottom: 6 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Backpack size={12} color="#60a5fa" />
+                    {uiLang === 'zh'
+                      ? `当前玩家背包${inventory.player ? ` (${inventory.player})` : ''} · ${filtered.length}`
+                      : `Player Inventory${inventory.player ? ` (${inventory.player})` : ''} · ${filtered.length}`}
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={loadInventory}>
+                    <RefreshCw size={11} /> {uiLang === 'zh' ? '刷新背包' : 'Refresh'}
+                  </button>
+                </div>
+                {filtered.length > 0 ? (
+                  <div className="jiv-grid">
+                    {filtered.map((entry) => {
+                      const active = entry.id === currentValue;
+                      const badge =
+                        'count' in entry
+                          ? `×${entry.count}`
+                          : 'amount' in entry
+                            ? `${entry.amount}mB`
+                            : '';
+                      return (
+                        <button
+                          key={`inv-${entry.id}`}
+                          type="button"
+                          className={`jiv-tile ${active ? 'active' : ''}`}
+                          style={{ borderColor: active ? '#60a5fa' : '#3b5278' }}
+                          title={`${entry.name ? entry.name + '\n' : ''}${entry.id}`}
+                          onClick={() => {
+                            onSelect(entry.id);
+                            onClose();
+                          }}
+                        >
+                          <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} size={32} />
+                          <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
+                          <span className="jiv-tile-id">{badge || entry.id}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11, color: 'var(--muted)', padding: '4px 2px' }}>
+                    {uiLang === 'zh'
+                      ? kind === 'fluid'
+                        ? '背包中暂无流体桶'
+                        : '背包中无匹配物品'
+                      : kind === 'fluid'
+                        ? 'No fluid buckets in inventory'
+                        : 'No matching items in inventory'}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {isVisualGrid && (
+            <div className="section-title" style={{ marginBottom: 6 }}>
+              <span>{uiLang === 'zh' ? '全部注册表' : 'All Registry Entries'}</span>
+            </div>
+          )}
+
           {isVisualGrid ? (
             <div className="jiv-grid">
               {entries.map((entry) => {

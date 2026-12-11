@@ -2,8 +2,8 @@ package xyz.eaker.etquest.network;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.mojang.serialization.JsonOps;
 import io.netty.buffer.ByteBuf;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -19,7 +19,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * S2C full quest pack snapshot payload (GZIP-compressed JSON).
+ * S2C full quest pack snapshot payload (GZIP-compressed JSON with RegistryOps Data Component support).
  */
 public record SyncQuestPackPayload(byte[] compressedJson) implements CustomPacketPayload {
     public static final Type<SyncQuestPackPayload> TYPE = new Type<>(ETQuestMod.id("sync_quest_pack"));
@@ -36,18 +36,26 @@ public record SyncQuestPackPayload(byte[] compressedJson) implements CustomPacke
     }
 
     public static SyncQuestPackPayload fromSnapshot(QuestPackSnapshot snapshot) {
+        return fromSnapshot(snapshot, null);
+    }
+
+    public static SyncQuestPackPayload fromSnapshot(QuestPackSnapshot snapshot, HolderLookup.Provider registries) {
         JsonElement json = QuestPackSnapshot.Serialized.CODEC
-                .encodeStart(JsonOps.INSTANCE, snapshot.toSerialized())
+                .encodeStart(QuestPackLoader.jsonOps(registries), snapshot.toSerialized())
                 .getOrThrow(msg -> new IllegalStateException("Failed to encode quest pack for sync: " + msg));
         byte[] raw = QuestPackLoader.GSON.toJson(json).getBytes(StandardCharsets.UTF_8);
         return new SyncQuestPackPayload(gzip(raw));
     }
 
     public QuestPackSnapshot toSnapshot() {
+        return toSnapshot(null);
+    }
+
+    public QuestPackSnapshot toSnapshot(HolderLookup.Provider registries) {
         byte[] raw = gunzip(compressedJson);
         JsonElement json = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8));
         QuestPackSnapshot.Serialized serialized = QuestPackSnapshot.Serialized.CODEC
-                .parse(JsonOps.INSTANCE, json)
+                .parse(QuestPackLoader.jsonOps(registries), json)
                 .getOrThrow(msg -> new IllegalArgumentException("Failed to decode synced quest pack: " + msg));
         return serialized.toSnapshot();
     }

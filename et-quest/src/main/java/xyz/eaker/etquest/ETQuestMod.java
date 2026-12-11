@@ -37,7 +37,7 @@ public final class ETQuestMod {
     }
 
     private void onServerStarted(ServerStartedEvent event) {
-        QuestManager.getInstance().reloadFromDisk();
+        QuestManager.getInstance().reloadFromDisk(event.getServer().registryAccess());
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
@@ -52,7 +52,7 @@ public final class ETQuestMod {
 
     private void onPlayerTick(PlayerTickEvent.Post event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer && (serverPlayer.tickCount % 10 == 0)) {
-            QuestProgressService.getInstance().checkInventoryTasks(serverPlayer);
+            QuestProgressService.getInstance().checkPlayerTasks(serverPlayer);
         }
     }
 }

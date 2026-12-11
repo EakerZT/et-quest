@@ -9,6 +9,7 @@ interface Props {
   uiLang: UiLang;
   packLocale: 'zh_cn' | 'en_us';
   groups: ChapterGroup[];
+  initialGroupId?: string;
   existingIds: Set<string>;
   onCreate: (id: string, title: string, groupId: string, iconItem: string, defaultShape: string) => Promise<void>;
   onClose: () => void;
@@ -20,13 +21,14 @@ export function NewChapterModal({
   uiLang,
   packLocale,
   groups,
+  initialGroupId,
   existingIds,
   onCreate,
   onClose,
 }: Props) {
   const [id, setId] = useState('');
   const [title, setTitle] = useState('');
-  const [groupId, setGroupId] = useState(groups[0]?.id ?? '');
+  const [groupId, setGroupId] = useState(initialGroupId !== undefined ? initialGroupId : (groups[0]?.id ?? ''));
   const [iconItem, setIconItem] = useState('minecraft:book');
   const [defaultShape, setDefaultShape] = useState('');
   const [saving, setSaving] = useState(false);

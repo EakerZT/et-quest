@@ -37,7 +37,7 @@ html, body, #root { margin: 0; padding: 0; height: 100%; width: 100%; background
 .btn-sm { padding: 3px 7px; font-size: 11px; }
 
 .section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-.group-header { font-size: 11px; font-weight: 600; color: #94a3b8; padding: 4px 4px 2px; margin-top: 2px; }
+.group-header { font-size: 11px; font-weight: 600; color: #94a3b8; padding: 4px 4px 2px; margin-top: 2px; display: flex; align-items: center; justify-content: space-between; }
 .chapter-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; border: 1px solid transparent; padding: 2px 3px; }
 .chapter-row:hover { background: var(--bg-2); }
 .chapter-row.active { background: #22304a; border-color: var(--accent); }

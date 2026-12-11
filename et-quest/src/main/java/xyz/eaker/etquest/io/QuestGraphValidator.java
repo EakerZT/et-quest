@@ -9,9 +9,10 @@ import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.model.RewardTable;
 import xyz.eaker.etquest.reward.ChoiceReward;
 import xyz.eaker.etquest.reward.QuestReward;
-import xyz.eaker.etquest.task.FluidTask;
-import xyz.eaker.etquest.task.ItemTask;
-import xyz.eaker.etquest.task.QuestTask;
+import xyz.eaker.etquest.task.BiomeTaskGroup;
+import xyz.eaker.etquest.task.ItemTaskGroup;
+import xyz.eaker.etquest.task.ResourceEntry;
+import xyz.eaker.etquest.task.TaskGroup;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,7 +27,7 @@ import java.util.regex.Pattern;
 
 /**
  * Structural and topological validator for quest packs.
- * Checks ID format, duplicates, dangling references, task/reward invariants, and dependency DAG cycles.
+ * Checks ID format, duplicates, dangling references, task group invariants, and dependency DAG cycles.
  */
 public final class QuestGraphValidator {
     public static final Pattern VALID_ID_PATTERN = Pattern.compile("^[a-z0-9_./-]+$");
@@ -76,20 +77,24 @@ public final class QuestGraphValidator {
                     issues.add(Issue.error("DUPLICATE_QUEST_ID", quest.id(), "Duplicate quest id: " + quest.id()));
                 }
 
-                Set<String> taskIds = new HashSet<>();
-                for (QuestTask task : quest.tasks()) {
-                    validateId(issues, "TASK_ID", task.id());
-                    if (!taskIds.add(task.id())) {
-                        issues.add(Issue.error("DUPLICATE_TASK_ID", quest.id() + "#" + task.id(),
-                                "Duplicate task id '" + task.id() + "' in quest " + quest.id()));
+                Set<String> taskGroupIds = new HashSet<>();
+                for (TaskGroup tg : quest.taskGroups()) {
+                    validateId(issues, "TASK_GROUP_ID", tg.id());
+                    if (!taskGroupIds.add(tg.id())) {
+                        issues.add(Issue.error("DUPLICATE_TASK_GROUP_ID", quest.id() + "#" + tg.id(),
+                                "Duplicate task group id '" + tg.id() + "' in quest " + quest.id()));
                     }
-                    if (task instanceof ItemTask itemTask && !itemTask.ingredient().isValid()) {
-                        issues.add(Issue.error("INVALID_ITEM_TASK", quest.id() + "#" + task.id(),
-                                "ItemTask must specify exactly one of 'item' or 'tag'"));
-                    }
-                    if (task instanceof FluidTask fluidTask && !fluidTask.hasValidTarget()) {
-                        issues.add(Issue.error("INVALID_FLUID_TASK", quest.id() + "#" + task.id(),
-                                "FluidTask must specify exactly one of 'fluid' or 'fluid_tag'"));
+                    if (tg instanceof ItemTaskGroup itemGroup) {
+                        for (int i = 0; i < itemGroup.entries().size(); i++) {
+                            ResourceEntry entry = itemGroup.entries().get(i);
+                            if (!entry.isValid()) {
+                                issues.add(Issue.error("INVALID_RESOURCE_ENTRY", quest.id() + "#" + tg.id() + ":" + i,
+                                        "ResourceEntry must specify exactly one target (item/tag or fluid/fluid_tag)"));
+                            }
+                        }
+                    } else if (tg instanceof BiomeTaskGroup biomeGroup && !biomeGroup.hasValidTarget()) {
+                        issues.add(Issue.error("INVALID_BIOME_GROUP", quest.id() + "#" + tg.id(),
+                                "BiomeTaskGroup must specify exactly one of 'biome' or 'biome_tag'"));
                     }
                 }
 
@@ -110,7 +115,6 @@ public final class QuestGraphValidator {
             }
         }
 
-        // Check dangling dependencies & quest links
         for (Chapter chapter : chapters) {
             for (Quest quest : chapter.quests()) {
                 for (String depId : quest.dependencies()) {
@@ -131,9 +135,7 @@ public final class QuestGraphValidator {
             }
         }
 
-        // Check DAG cycles via 3-color DFS (0=unvisited, 1=visiting, 2=visited)
         detectCycles(questsById, issues);
-
         return new QuestValidationResult(List.copyOf(issues));
     }
 
