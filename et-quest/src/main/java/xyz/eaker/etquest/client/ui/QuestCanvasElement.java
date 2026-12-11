@@ -1,0 +1,681 @@
+package xyz.eaker.etquest.client.ui;
+
+import net.minecraft.world.item.ItemStack;
+import xyz.eaker.etlib.ui.core.Constraints;
+import xyz.eaker.etlib.ui.core.IUIEvent;
+import xyz.eaker.etlib.ui.core.Size;
+import xyz.eaker.etlib.ui.core.UIElement;
+import xyz.eaker.etlib.ui.render.IUICanvas;
+import xyz.eaker.etquest.model.Chapter;
+import xyz.eaker.etquest.model.Quest;
+import xyz.eaker.etquest.model.QuestLink;
+import xyz.eaker.etquest.model.QuestPackSnapshot;
+import xyz.eaker.etquest.model.QuestShape;
+import xyz.eaker.etquest.network.ClientQuestState;
+import xyz.eaker.etquest.progress.PlayerQuestData;
+import xyz.eaker.etquest.progress.QuestStateEvaluator;
+import xyz.eaker.etquest.progress.QuestStatus;
+import xyz.eaker.etquest.progress.QuestTeamData;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * Interactive quest tree canvas supporting smooth pan, mouse-centered zoom,
+ * dependency path highlighting, and automatic camera avoidance when the right drawer opens.
+ */
+public final class QuestCanvasElement extends UIElement {
+    private static final double WORLD_UNIT_PX = 42.0;
+    private static final double NODE_BASE_SIZE = 26.0;
+    private static final double MIN_ZOOM = 0.45;
+    private static final double MAX_ZOOM = 2.25;
+
+    private final Supplier<Chapter> chapterSupplier;
+    private final Supplier<String> selectedQuestIdSupplier;
+    private final Consumer<Quest> onSelectQuest;
+    private final Consumer<String> onJumpToQuestId;
+    private final Runnable onClearSelection;
+
+    private double camX = 0.0;
+    private double camY = 0.0;
+    private double targetCamX = 0.0;
+    private double targetCamY = 0.0;
+    private double zoom = 1.0;
+
+    private double lastMouseX = -1;
+    private double lastMouseY = -1;
+    private boolean dragging = false;
+    private double dragDistance = 0.0;
+    private String hoveredQuestId = null;
+
+    public QuestCanvasElement(
+            Supplier<Chapter> chapterSupplier,
+            Supplier<String> selectedQuestIdSupplier,
+            Consumer<Quest> onSelectQuest,
+            Consumer<String> onJumpToQuestId,
+            Runnable onClearSelection
+    ) {
+        this.chapterSupplier = chapterSupplier;
+        this.selectedQuestIdSupplier = selectedQuestIdSupplier;
+        this.onSelectQuest = onSelectQuest;
+        this.onJumpToQuestId = onJumpToQuestId;
+        this.onClearSelection = onClearSelection;
+        this.clipsChildren = true;
+    }
+
+    public void centerOnChapter() {
+        Chapter chapter = chapterSupplier.get();
+        if (chapter == null || chapter.quests().isEmpty()) {
+            camX = targetCamX = 0.0;
+            camY = targetCamY = 0.0;
+            return;
+        }
+        double sumX = 0.0;
+        double sumY = 0.0;
+        for (Quest q : chapter.quests()) {
+            sumX += q.x();
+            sumY += q.y();
+        }
+        targetCamX = sumX / chapter.quests().size();
+        targetCamY = sumY / chapter.quests().size();
+        camX = targetCamX;
+        camY = targetCamY;
+    }
+
+    public void focusQuest(Quest quest, boolean immediate) {
+        if (quest == null) {
+            return;
+        }
+        targetCamX = quest.x();
+        targetCamY = quest.y();
+        if (immediate) {
+            camX = targetCamX;
+            camY = targetCamY;
+        }
+    }
+
+    /**
+     * Smoothly shifts the camera left if the clicked node would sit too close to the right drawer.
+     */
+    public void ensureNodeAvoidsRightEdge(Quest quest) {
+        if (quest == null || globalRect.width() <= 0) {
+            return;
+        }
+        double screenX = worldToScreenX(quest.x());
+        double safeRight = globalRect.x() + globalRect.width() * 0.65;
+        if (screenX > safeRight) {
+            double shiftPx = screenX - (globalRect.x() + globalRect.width() * 0.45);
+            targetCamX += shiftPx / (WORLD_UNIT_PX * zoom);
+        }
+    }
+
+    public void adjustZoom(double factor) {
+        zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
+    }
+
+    public double zoom() {
+        return zoom;
+    }
+
+    public double camX() {
+        return targetCamX;
+    }
+
+    public double camY() {
+        return targetCamY;
+    }
+
+    public void restoreCamera(double x, double y, double z) {
+        this.camX = this.targetCamX = x;
+        this.camY = this.targetCamY = y;
+        this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+    }
+
+    public void setMousePosition(double mx, double my) {
+        this.lastMouseX = mx;
+        this.lastMouseY = my;
+    }
+
+    public void fitChapterToView() {
+        Chapter chapter = chapterSupplier.get();
+        if (chapter == null || chapter.quests().isEmpty() || globalRect.width() <= 0 || globalRect.height() <= 0) {
+            centerOnChapter();
+            return;
+        }
+        double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+        for (Quest q : chapter.quests()) {
+            minX = Math.min(minX, q.x());
+            maxX = Math.max(maxX, q.x());
+            minY = Math.min(minY, q.y());
+            maxY = Math.max(maxY, q.y());
+        }
+        targetCamX = (minX + maxX) * 0.5;
+        targetCamY = (minY + maxY) * 0.5;
+        camX = targetCamX;
+        camY = targetCamY;
+        double spanX = Math.max(2.0, (maxX - minX) + 2.5);
+        double spanY = Math.max(2.0, (maxY - minY) + 2.5);
+        double zx = globalRect.width() / (spanX * WORLD_UNIT_PX);
+        double zy = globalRect.height() / (spanY * WORLD_UNIT_PX);
+        zoom = Math.max(MIN_ZOOM, Math.min(1.35, Math.min(zx, zy)));
+    }
+
+    @Override
+    protected Size onMeasure(Constraints constraints) {
+        int w = constraints.maxW() == Constraints.UNBOUNDED ? 260 : constraints.maxW();
+        int h = constraints.maxH() == Constraints.UNBOUNDED ? 180 : constraints.maxH();
+        return new Size(Math.max(120, w), Math.max(120, h));
+    }
+
+    @Override
+    protected void onTick() {
+        camX += (targetCamX - camX) * 0.25;
+        camY += (targetCamY - camY) * 0.25;
+    }
+
+    @Override
+    public void onEvent(IUIEvent event) {
+        super.onEvent(event);
+        switch (event) {
+            case IUIEvent.MouseClick click -> {
+                if (click.button() == 0 || click.button() == 2) {
+                    if (!dragging || dragDistance < 4.0) {
+                        handleCanvasClick(click.mouseX(), click.mouseY());
+                    }
+                    dragging = false;
+                    dragDistance = 0.0;
+                    click.consume();
+                }
+            }
+            case IUIEvent.MouseDrag drag -> {
+                if (drag.button() == 0 || drag.button() == 2) {
+                    dragging = true;
+                    dragDistance += Math.hypot(drag.dragX(), drag.dragY());
+                    double dxWorld = drag.dragX() / (WORLD_UNIT_PX * zoom);
+                    double dyWorld = drag.dragY() / (WORLD_UNIT_PX * zoom);
+                    camX -= dxWorld;
+                    camY -= dyWorld;
+                    targetCamX = camX;
+                    targetCamY = camY;
+                    drag.consume();
+                }
+            }
+            case IUIEvent.MouseScroll scroll -> {
+                double oldZoom = zoom;
+                double factor = scroll.deltaY() > 0 ? 1.12 : (1.0 / 1.12);
+                zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
+                if (Math.abs(zoom - oldZoom) > 1e-4) {
+                    double mx = scroll.mouseX();
+                    double my = scroll.mouseY();
+                    double worldBeforeX = screenToWorldX(mx, oldZoom);
+                    double worldBeforeY = screenToWorldY(my, oldZoom);
+                    double worldAfterX = screenToWorldX(mx, zoom);
+                    double worldAfterY = screenToWorldY(my, zoom);
+                    camX += (worldBeforeX - worldAfterX);
+                    camY += (worldBeforeY - worldAfterY);
+                    targetCamX = camX;
+                    targetCamY = camY;
+                }
+                scroll.consume();
+            }
+            default -> {}
+        }
+    }
+
+    private void handleCanvasClick(double mx, double my) {
+        Chapter chapter = chapterSupplier.get();
+        if (chapter == null) {
+            return;
+        }
+        ClientQuestState state = ClientQuestState.getInstance();
+        QuestPackSnapshot snapshot = state.snapshot();
+
+        Quest hitQuest = findQuestAt(chapter, snapshot, state.teamData(), mx, my);
+        if (hitQuest != null) {
+            onSelectQuest.accept(hitQuest);
+            ensureNodeAvoidsRightEdge(hitQuest);
+            return;
+        }
+
+        QuestLink hitLink = findLinkAt(chapter, mx, my);
+        if (hitLink != null) {
+            onJumpToQuestId.accept(hitLink.linkedQuest());
+            return;
+        }
+
+        onClearSelection.run();
+    }
+
+    @Override
+    protected void onRender(IUICanvas canvas) {
+        int x = globalRect.x();
+        int y = globalRect.y();
+        int w = globalRect.width();
+        int h = globalRect.height();
+
+        // Classic medium-dark vanilla gray canvas backdrop
+        canvas.fillRect(x, y, w, h, 0xFF4D4F54);
+        canvas.drawBorder(x, y, w, h, 0xFF232428);
+
+        canvas.pushScissor(globalRect);
+        drawSubtleGrid(canvas, x, y, w, h);
+
+        Chapter chapter = chapterSupplier.get();
+        if (chapter != null) {
+            ClientQuestState state = ClientQuestState.getInstance();
+            QuestPackSnapshot snapshot = state.snapshot();
+            QuestTeamData team = state.teamData();
+            PlayerQuestData player = state.playerData();
+
+            Quest hovered = findQuestAt(chapter, snapshot, team, lastMouseX, lastMouseY);
+            hoveredQuestId = hovered != null ? hovered.id() : null;
+
+            // 1. Dependency lines (keep static colors, do not alter on hover)
+            drawDependencyLines(canvas, chapter, snapshot, team);
+
+            // 2. Quest nodes (only draw outline border on hover/select, never dim neighbors)
+            for (Quest quest : chapter.quests()) {
+                if (!QuestStateEvaluator.isQuestVisible(snapshot, quest, team)) {
+                    continue;
+                }
+                QuestStatus status = QuestStateEvaluator.getQuestStatus(snapshot, quest, team, player);
+                boolean selected = quest.id().equals(selectedQuestIdSupplier.get());
+                boolean isHovered = quest.id().equals(hoveredQuestId);
+                QuestShape shape = snapshot.effectiveShape(chapter, quest);
+                drawQuestNode(canvas, quest, shape, status, selected, isHovered);
+            }
+
+            // 3. Cross-chapter quest links
+            for (QuestLink link : chapter.questLinks()) {
+                Quest linked = snapshot.findQuest(link.linkedQuest()).orElse(null);
+                if (linked != null) {
+                    drawQuestLinkNode(canvas, link, linked);
+                }
+            }
+
+            // 4. Hovered quest tooltip label
+            if (hovered != null) {
+                String title = hovered.title().toComponent().getString();
+                if (!title.isEmpty()) {
+                    int tw = canvas.measureTextWidth(title) + 8;
+                    int tx = (int) Math.min(x + w - tw - 4, Math.max(x + 4, lastMouseX + 10));
+                    int ty = (int) Math.max(y + 4, lastMouseY - 14);
+                    canvas.fillRect(tx, ty, tw, 13, 0xE6101018);
+                    canvas.drawBorder(tx, ty, tw, 13, 0xFF555566);
+                    canvas.drawText(title, tx + 4, ty + 3, 0xFFFFFFFF, true);
+                }
+            }
+        }
+        canvas.popScissor();
+    }
+
+    private void drawSubtleGrid(IUICanvas canvas, int x, int y, int w, int h) {
+        double step = WORLD_UNIT_PX * zoom;
+        if (step < 14.0) {
+            return;
+        }
+        double originX = worldToScreenX(0.0);
+        double originY = worldToScreenY(0.0);
+        double startX = originX - Math.floor((originX - x) / step) * step;
+        double startY = originY - Math.floor((originY - y) / step) * step;
+        int gridColor = 0x16FFFFFF;
+        for (double gx = startX; gx < x + w; gx += step) {
+            canvas.fillRect((int) gx, y, 1, h, gridColor);
+        }
+        for (double gy = startY; gy < y + h; gy += step) {
+            canvas.fillRect(x, (int) gy, w, 1, gridColor);
+        }
+    }
+
+    private void drawDependencyLines(
+            IUICanvas canvas,
+            Chapter chapter,
+            QuestPackSnapshot snapshot,
+            QuestTeamData team
+    ) {
+        for (Quest quest : chapter.quests()) {
+            if (quest.hideDependencyLines() || chapter.defaultHideDependencyLines()) {
+                continue;
+            }
+            if (!QuestStateEvaluator.isQuestVisible(snapshot, quest, team)) {
+                continue;
+            }
+            int x2 = (int) Math.round(worldToScreenX(quest.x()));
+            int y2 = (int) Math.round(worldToScreenY(quest.y()));
+
+            for (String depId : quest.dependencies()) {
+                Quest dep = snapshot.findQuest(depId).orElse(null);
+                if (dep == null) {
+                    continue;
+                }
+                // Only draw lines for dependencies in the same chapter
+                if (snapshot.findChapterOfQuest(depId).map(c -> !c.id().equals(chapter.id())).orElse(true)) {
+                    continue;
+                }
+                if (!QuestStateEvaluator.isQuestVisible(snapshot, dep, team)) {
+                    continue;
+                }
+                int x1 = (int) Math.round(worldToScreenX(dep.x()));
+                int y1 = (int) Math.round(worldToScreenY(dep.y()));
+
+                boolean depDone = team.isQuestCompleted(depId);
+                boolean isMainline = !quest.optional() && !dep.optional();
+                double halfW = isMainline
+                        ? Math.max(2.0, Math.min(4.5, 3.0 * zoom))
+                        : Math.max(1.0, Math.min(2.2, 1.4 * zoom));
+
+                int baseColor = depDone ? 0xFF28B84C : 0xFFC80000;
+                int chevronColor = depDone ? 0xFF146E2A : 0xFF700000;
+
+                drawChevronRibbon(canvas, x1, y1, x2, y2, halfW, baseColor, chevronColor);
+            }
+        }
+    }
+
+    private void drawQuestNode(
+            IUICanvas canvas,
+            Quest quest,
+            QuestShape shape,
+            QuestStatus status,
+            boolean selected,
+            boolean hovered
+    ) {
+        int nodeSize = Math.max(14, (int) Math.round(NODE_BASE_SIZE * quest.size() * zoom));
+        int cx = (int) Math.round(worldToScreenX(quest.x()));
+        int cy = (int) Math.round(worldToScreenY(quest.y()));
+        int left = cx - nodeSize / 2;
+        int top = cy - nodeSize / 2;
+
+        // Frustum culling
+        if (left + nodeSize < globalRect.x() || left > globalRect.x() + globalRect.width()
+                || top + nodeSize < globalRect.y() || top > globalRect.y() + globalRect.height()) {
+            return;
+        }
+
+        int bgColor;
+        int borderColor;
+        double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 320.0);
+        switch (status) {
+            case LOCKED -> {
+                bgColor = 0xFF3A3D44;
+                borderColor = 0xFF22242A;
+            }
+            case AVAILABLE, IN_PROGRESS -> {
+                // Red pulsing for unlocked, incomplete quests
+                bgColor = lerpColor(0xFF7D1B1B, 0xFFD92B2B, pulse);
+                borderColor = lerpColor(0xFF450B0B, 0xFFFF5A5A, pulse);
+            }
+            case COMPLETED_UNCLAIMED -> {
+                // Blue pulsing for completed quests with unclaimed rewards
+                bgColor = lerpColor(0xFF1D4F91, 0xFF3B9CFF, pulse);
+                borderColor = lerpColor(0xFF0E2B54, 0xFF82C8FF, pulse);
+            }
+            case COMPLETED -> {
+                // Solid green for completed & claimed quests
+                bgColor = 0xFF2E7D4F;
+                borderColor = 0xFF6EE096;
+            }
+            default -> {
+                bgColor = 0xFF7B7F88;
+                borderColor = 0xFF2E3138;
+            }
+        }
+
+        if (shape != QuestShape.NONE) {
+            drawShapedNodeFrame(canvas, shape, left, top, nodeSize, bgColor, borderColor);
+            if (selected) {
+                canvas.drawBorder(left - 1, top - 1, nodeSize + 2, nodeSize + 2, 0xFFFFFFFF);
+            } else if (hovered) {
+                canvas.drawBorder(left - 1, top - 1, nodeSize + 2, nodeSize + 2, 0xCCFFFFFF);
+            }
+        }
+
+        ItemStack icon = QuestIconResolver.resolveQuestIcon(quest);
+        if (!icon.isEmpty()) {
+            int ix = cx - 8;
+            int iy = cy - 8;
+            float iconScale = (float) Math.max(0.35, Math.min(4.0, (nodeSize / NODE_BASE_SIZE) * quest.iconScale()));
+            if (Math.abs(iconScale - 1.0f) > 0.01f) {
+                canvas.pushScale(iconScale, iconScale, cx, cy);
+                canvas.drawItem(icon, ix, iy, null);
+                canvas.popScale();
+            } else {
+                canvas.drawItem(icon, ix, iy, null);
+            }
+        }
+    }
+
+    private void drawQuestLinkNode(IUICanvas canvas, QuestLink link, Quest linked) {
+        int nodeSize = Math.max(14, (int) Math.round(NODE_BASE_SIZE * link.size() * zoom));
+        int cx = (int) Math.round(worldToScreenX(link.x()));
+        int cy = (int) Math.round(worldToScreenY(link.y()));
+        int left = cx - nodeSize / 2;
+        int top = cy - nodeSize / 2;
+
+        canvas.drawBevelPanel(left, top, nodeSize, nodeSize, 0xFF4B4470, 0x44FFFFFF, 0x44000000, 0xFFAA99FF);
+        ItemStack icon = QuestIconResolver.resolveQuestIcon(linked);
+        if (!icon.isEmpty()) {
+            float iconScale = (float) Math.max(0.35, Math.min(4.0, nodeSize / NODE_BASE_SIZE));
+            if (Math.abs(iconScale - 1.0f) > 0.01f) {
+                canvas.pushScale(iconScale, iconScale, cx, cy);
+                canvas.drawItem(icon, cx - 8, cy - 8, null);
+                canvas.popScale();
+            } else {
+                canvas.drawItem(icon, cx - 8, cy - 8, null);
+            }
+        }
+        canvas.drawText("↗", left + nodeSize - 7, top + 1, 0xFFEEDDFF, true);
+    }
+
+    private Quest findQuestAt(Chapter chapter, QuestPackSnapshot snapshot, QuestTeamData team, double mx, double my) {
+        if (!globalRect.contains(mx, my)) {
+            return null;
+        }
+        List<Quest> quests = chapter.quests();
+        for (int i = quests.size() - 1; i >= 0; i--) {
+            Quest quest = quests.get(i);
+            if (!QuestStateEvaluator.isQuestVisible(snapshot, quest, team)) {
+                continue;
+            }
+            double half = Math.max(7.0, NODE_BASE_SIZE * quest.size() * zoom * 0.5);
+            double cx = worldToScreenX(quest.x());
+            double cy = worldToScreenY(quest.y());
+            if (Math.abs(mx - cx) <= half && Math.abs(my - cy) <= half) {
+                return quest;
+            }
+        }
+        return null;
+    }
+
+    private QuestLink findLinkAt(Chapter chapter, double mx, double my) {
+        if (!globalRect.contains(mx, my)) {
+            return null;
+        }
+        for (QuestLink link : chapter.questLinks()) {
+            double half = Math.max(7.0, NODE_BASE_SIZE * link.size() * zoom * 0.5);
+            double cx = worldToScreenX(link.x());
+            double cy = worldToScreenY(link.y());
+            if (Math.abs(mx - cx) <= half && Math.abs(my - cy) <= half) {
+                return link;
+            }
+        }
+        return null;
+    }
+
+    private Set<String> computeHighlightedIds(QuestPackSnapshot snapshot, String focusId) {
+        Set<String> set = new HashSet<>();
+        if (focusId == null) {
+            return set;
+        }
+        set.add(focusId);
+        snapshot.findQuest(focusId).ifPresent(q -> set.addAll(q.dependencies()));
+        set.addAll(snapshot.dependentsOf(focusId));
+        return set;
+    }
+
+    private double worldToScreenX(double wx) {
+        return globalRect.x() + globalRect.width() * 0.5 + (wx - camX) * WORLD_UNIT_PX * zoom;
+    }
+
+    private double worldToScreenY(double wy) {
+        return globalRect.y() + globalRect.height() * 0.5 + (wy - camY) * WORLD_UNIT_PX * zoom;
+    }
+
+    private double screenToWorldX(double sx, double z) {
+        return camX + (sx - (globalRect.x() + globalRect.width() * 0.5)) / (WORLD_UNIT_PX * z);
+    }
+
+    private double screenToWorldY(double sy, double z) {
+        return camY + (sy - (globalRect.y() + globalRect.height() * 0.5)) / (WORLD_UNIT_PX * z);
+    }
+
+    private static void drawShapedNodeFrame(
+            IUICanvas canvas,
+            QuestShape shape,
+            int left,
+            int top,
+            int size,
+            int bgColor,
+            int borderColor
+    ) {
+        switch (shape) {
+            case GEAR -> {
+                // Mainline milestone frame with 4 corner spikes (GTNH-style)
+                canvas.fillRect(left - 2, top - 2, 4, 4, borderColor);
+                canvas.fillRect(left + size - 2, top - 2, 4, 4, borderColor);
+                canvas.fillRect(left - 2, top + size - 2, 4, 4, borderColor);
+                canvas.fillRect(left + size - 2, top + size - 2, 4, 4, borderColor);
+                canvas.drawBevelPanel(left, top, size, size, bgColor, 0x55FFFFFF, 0x55000000, borderColor);
+            }
+            case DIAMOND -> {
+                int half = size / 2;
+                int cx = left + half;
+                int cy = top + half;
+                for (int dy = -half; dy <= half; dy++) {
+                    int span = half - Math.abs(dy);
+                    if (span <= 0) continue;
+                    canvas.fillRect(cx - span, cy + dy, span * 2, 1, bgColor);
+                    canvas.fillRect(cx - span, cy + dy, 1, 1, borderColor);
+                    canvas.fillRect(cx + span - 1, cy + dy, 1, 1, borderColor);
+                }
+            }
+            case CIRCLE, OCTAGON -> {
+                int r = size / 2;
+                int cx = left + r;
+                int cy = top + r;
+                for (int dy = -r; dy <= r; dy++) {
+                    int span = (int) Math.round(Math.sqrt(Math.max(0, r * r - dy * dy)));
+                    if (span <= 0) continue;
+                    canvas.fillRect(cx - span, cy + dy, span * 2, 1, bgColor);
+                    canvas.fillRect(cx - span, cy + dy, 1, 1, borderColor);
+                    canvas.fillRect(cx + span - 1, cy + dy, 1, 1, borderColor);
+                }
+            }
+            case HEXAGON, PENTAGON -> {
+                int inset = Math.max(2, size / 5);
+                canvas.drawBevelPanel(left + 1, top, size - 2, size, bgColor, 0x44FFFFFF, 0x44000000, borderColor);
+                canvas.fillRect(left, top + inset, 1, size - inset * 2, borderColor);
+                canvas.fillRect(left + size - 1, top + inset, 1, size - inset * 2, borderColor);
+            }
+            case RSQUARE -> {
+                // Soft rounded-corner vanilla bevel
+                canvas.drawBevelPanel(left, top, size, size, bgColor, 0x44FFFFFF, 0x44000000, borderColor);
+                canvas.fillRect(left, top, 1, 1, 0xFF4D4F54);
+                canvas.fillRect(left + size - 1, top, 1, 1, 0xFF4D4F54);
+                canvas.fillRect(left, top + size - 1, 1, 1, 0xFF4D4F54);
+                canvas.fillRect(left + size - 1, top + size - 1, 1, 1, 0xFF4D4F54);
+            }
+            default -> canvas.drawBevelPanel(left, top, size, size, bgColor, 0x44FFFFFF, 0x44000000, borderColor);
+        }
+    }
+
+    private static int lerpColor(int a, int b, double t) {
+        int aa = (a >>> 24) & 0xFF, ra = (a >>> 16) & 0xFF, ga = (a >>> 8) & 0xFF, ba = a & 0xFF;
+        int ab = (b >>> 24) & 0xFF, rb = (b >>> 16) & 0xFF, gb = (b >>> 8) & 0xFF, bb = b & 0xFF;
+        int ao = (int) Math.round(aa + (ab - aa) * t);
+        int ro = (int) Math.round(ra + (rb - ra) * t);
+        int go = (int) Math.round(ga + (gb - ga) * t);
+        int bo = (int) Math.round(ba + (bb - ba) * t);
+        return (ao << 24) | (ro << 16) | (go << 8) | bo;
+    }
+
+    /**
+     * Draws a GTNH-style solid ribbon with repeating darker directional chevrons pointing from (x1,y1) to (x2,y2).
+     * Mainline quests use a thicker ribbon; optional/branch quests use a thinner ribbon.
+     */
+    private static void drawChevronRibbon(
+            IUICanvas canvas,
+            int x1, int y1,
+            int x2, int y2,
+            double halfW,
+            int baseColor,
+            int chevronColor
+    ) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 2.0) {
+            return;
+        }
+        double ux = dx / len;
+        double uy = dy / len;
+        double px = -uy;
+        double py = ux;
+
+        double period = Math.max(8.0, halfW * 3.4);
+        double stripeW = Math.max(1.8, halfW * 0.72);
+
+        // Fast path for axis-aligned horizontal or vertical ribbons
+        if (Math.abs(dy) < 0.5) {
+            int startX = Math.min(x1, x2);
+            int endX = Math.max(x1, x2);
+            int dir = x2 >= x1 ? 1 : -1;
+            int minY = (int) Math.floor(y1 - halfW);
+            int maxY = (int) Math.ceil(y1 + halfW);
+            for (int sy = minY; sy <= maxY; sy++) {
+                double av = Math.abs(sy - y1);
+                if (av > halfW) continue;
+                for (int sx = startX; sx <= endX; sx++) {
+                    double t = (sx - x1) * dir;
+                    double phase = ((t + av) % period + period) % period;
+                    canvas.fillRect(sx, sy, 1, 1, phase < stripeW ? chevronColor : baseColor);
+                }
+            }
+            return;
+        }
+        if (Math.abs(dx) < 0.5) {
+            int startY = Math.min(y1, y2);
+            int endY = Math.max(y1, y2);
+            int dir = y2 >= y1 ? 1 : -1;
+            int minX = (int) Math.floor(x1 - halfW);
+            int maxX = (int) Math.ceil(x1 + halfW);
+            for (int sx = minX; sx <= maxX; sx++) {
+                double av = Math.abs(sx - x1);
+                if (av > halfW) continue;
+                for (int sy = startY; sy <= endY; sy++) {
+                    double t = (sy - y1) * dir;
+                    double phase = ((t + av) % period + period) % period;
+                    canvas.fillRect(sx, sy, 1, 1, phase < stripeW ? chevronColor : baseColor);
+                }
+            }
+            return;
+        }
+
+        // General angled ribbon: sub-pixel stride along t & v ensures zero gaps at any angle
+        double step = 0.6;
+        for (double t = 0.0; t <= len; t += step) {
+            double bx = x1 + ux * t;
+            double by = y1 + uy * t;
+            for (double v = -halfW; v <= halfW; v += step) {
+                int sx = (int) Math.round(bx + px * v);
+                int sy = (int) Math.round(by + py * v);
+                double phase = ((t + Math.abs(v)) % period + period) % period;
+                canvas.fillRect(sx, sy, 1, 1, phase < stripeW ? chevronColor : baseColor);
+            }
+        }
+    }
+}

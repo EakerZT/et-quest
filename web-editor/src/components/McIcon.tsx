@@ -1,0 +1,43 @@
+import { useEffect, useState } from 'react';
+import { Box, Droplets } from 'lucide-react';
+import { fluidIconUrl, itemIconUrl } from '../api';
+
+interface Props {
+  kind?: 'item' | 'fluid';
+  id?: string;
+  size?: number;
+}
+
+export function McIcon({ kind = 'item', id, size = 20 }: Props) {
+  const [failed, setFailed] = useState(false);
+  const url = kind === 'fluid' ? fluidIconUrl(id) : itemIconUrl(id);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+
+  if (!url || failed) {
+    return (
+      <span
+        className="mc-icon-fallback"
+        style={{ width: size, height: size }}
+        title={id ?? ''}
+      >
+        {kind === 'fluid' ? <Droplets size={Math.max(12, size - 6)} /> : <Box size={Math.max(12, size - 6)} />}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={url}
+      alt={id ?? ''}
+      title={id ?? ''}
+      width={size}
+      height={size}
+      draggable={false}
+      className="mc-icon-img"
+      onError={() => setFailed(true)}
+    />
+  );
+}

@@ -1,0 +1,62 @@
+# ET Quest (`et-quest` & `et-quest-editor`) — AI Agent Quick Reference
+
+> Single-page reference for coding & quest-authoring agents working with **ET Quest** on Minecraft **26.1.2 / NeoForge / Java 25**.
+
+## 1. Architecture Overview
+- **`et-quest`** (`Mod ID: et_quest`): Lightweight runtime mod (JSON+Codec models, `ETManagedSavedData` progress, incremental CustomPayload sync, `etlib` vanilla-styled 3-column UI, optional `@JivPlugin` integration).
+- **`et-quest-editor`** (`Mod ID: et_quest_editor`): Dev-time mod embedding a `127.0.0.1` HTTP server + React Flow visual web editor + REST API for AI Agent quest orchestration.
+
+## 2. Connecting to the Local Editor API
+1. Launch client with `et-quest-editor` installed and enter a world.
+2. Run `/etquest editor` in-game (or connect directly to `http://127.0.0.1:25880/`). No token header is required; the server binds strictly to loopback `127.0.0.1`.
+
+## 3. Core REST Endpoints (Zero-Hallucination Authoring Loop)
+1. **Inspect Schema & Live Registries** (always verify IDs before authoring):
+   - `GET /api/meta/info` — active quest root path, pack hash, counts
+   - `GET /api/meta/schema` — registered `task_types` and `reward_types`
+   - `GET /api/registry/items?q=<query>&mod=<ns>&limit=50`
+   - `GET /api/registry/fluids?q=<query>&limit=50`
+   - `GET /api/registry/tags?type=item|fluid|entity&q=<query>`
+   - `GET /api/registry/entities?q=<query>`
+2. **Read / Write Chapters & Pack**:
+   - `GET /api/pack` / `PUT /api/pack`
+   - `GET /api/chapters/{chapterId}` / `PUT /api/chapters/{chapterId}` / `DELETE /api/chapters/{chapterId}`
+3. **Atomic Batch Authoring (Recommended for AI Agents)**:
+   - `POST /api/batch` with `{ "operations": [ ... ] }`
+   - Supported `op`: `update_config`, `set_chapter_groups`, `upsert_reward_table`, `delete_reward_table`, `upsert_chapter`, `delete_chapter`.
+   - Validates the entire resulting pack in memory (ID regex, dangling refs, DAG cycle detection) before writing to disk; returns `422` and rolls back cleanly on any error.
+4. **Auto-Layout, Validate & Hot Reload**:
+   - `POST /api/chapters/{chapterId}/auto-layout` with `{ "spacing_x": 2.5, "spacing_y": 1.8 }`
+   - `POST /api/validate`
+   - `POST /api/reload` (reloads disk and broadcasts updated pack to all online clients + refreshes JIV `et_quest:quest` category)
+
+## 4. Minimal Valid Chapter JSON Example
+```json
+{
+  "id": "01_getting_started",
+  "group": "main_line",
+  "order_index": 0,
+  "title": "Getting Started",
+  "quests": [
+    {
+      "id": "getting_started/first_wood",
+      "x": 0.0,
+      "y": 0.0,
+      "title": "First Wood",
+      "dependencies": [],
+      "tasks": [
+        {
+          "id": "logs",
+          "type": "et_quest:item",
+          "ingredient": { "tag": "minecraft:logs" },
+          "count": 4,
+          "consume_items": false
+        }
+      ],
+      "rewards": [
+        { "id": "xp", "type": "et_quest:xp", "xp": 25 }
+      ]
+    }
+  ]
+}
+```

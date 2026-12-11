@@ -1,0 +1,30 @@
+# Gradle
+.gradle/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+
+# Minecraft runs
+run/
+**/run/
+logs/
+crash-reports/
+
+# Web editor
+web-editor/node_modules/
+web-editor/dist/
+
+# OS
+.DS_Store
+Thumbs.db
+.openidea
