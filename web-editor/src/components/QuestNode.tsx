@@ -1,4 +1,5 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { useRef, useState } from 'react';
+import { Handle, Position, useConnection, useReactFlow, type NodeProps } from '@xyflow/react';
 import type { Quest } from '../types';
 import { McIcon } from './McIcon';
 
@@ -6,6 +7,7 @@ export interface QuestNodeData extends Record<string, unknown> {
   quest: Quest;
   resolvedTitle: string;
   defaultShape: string;
+  onResizeQuest?: (questId: string, nextSize: number) => void;
 }
 
 export const QUEST_SHAPES = [
@@ -86,30 +88,97 @@ function renderShapeSvg(shape: string, selected: boolean) {
   }
 }
 
-export function QuestNode({ data, selected }: NodeProps) {
+export function QuestNode({ id, data, selected }: NodeProps) {
   const nodeData = data as QuestNodeData;
   const quest = nodeData.quest;
   const title = nodeData.resolvedTitle || quest.title || quest.id;
   const iconItem = pickQuestIconItem(quest);
   const shape = quest.shape || nodeData.defaultShape || 'square';
-  const scale = Number.isFinite(quest.size) && quest.size! > 0 ? quest.size! : 1.0;
+  const committedScale = Number.isFinite(quest.size) && quest.size! > 0 ? quest.size! : 1.0;
+
+  const [previewScale, setPreviewScale] = useState<number | null>(null);
+  const latestScaleRef = useRef<number>(committedScale);
+  const { getZoom } = useReactFlow();
+
+  const isTargetActive = useConnection((c) => c.inProgress && c.fromNode.id !== id);
+
+  const scale = previewScale ?? committedScale;
   const boxSize = Math.round(44 * scale);
   const iconSize = Math.max(16, Math.round(24 * scale * (quest.icon_scale ?? 1)));
 
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startScale = committedScale;
+    const zoom = Math.max(0.1, getZoom());
+    latestScaleRef.current = startScale;
+    setPreviewScale(startScale);
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      // Uniform scale around node center, snapped strictly to 0.1 increments
+      const deltaScale = (dx + dy) / (zoom * 44);
+      const snapped = Math.max(0.5, Math.min(3.0, Math.round((startScale + deltaScale) * 10) / 10));
+      latestScaleRef.current = snapped;
+      setPreviewScale(snapped);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      const finalScale = latestScaleRef.current;
+      setPreviewScale(null);
+      if (Math.abs(finalScale - startScale) > 1e-4) {
+        nodeData.onResizeQuest?.(quest.id, finalScale);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   return (
     <div
-      className={`quest-icon-node ${selected ? 'selected' : ''}`}
+      className={`quest-icon-node ${selected ? 'selected' : ''} ${isTargetActive ? 'connect-target' : ''}`}
       style={{ width: boxSize, height: boxSize }}
-      title={`${title}\n(${quest.id})`}
+      title={`${title}\n(${quest.id}) · ${scale.toFixed(1)}x`}
     >
-      <Handle type="target" position={Position.Left} className="quest-handle" />
+      {/* Single visible connect handle dot */}
+      <Handle
+        type="source"
+        position={Position.Top}
+        className="quest-connect-dot"
+        title="拖拽拉线添加依赖（按住 Shift 拖线为隐藏线条）"
+      />
+
+      {/* Full-node invisible drop target, active only while dragging a connection from another node */}
+      <Handle
+        type="target"
+        position={Position.Top}
+        className={`quest-drop-target ${isTargetActive ? 'active' : ''}`}
+      />
+
       <svg className="quest-shape-svg" viewBox="0 0 100 100" width={boxSize} height={boxSize}>
         {renderShapeSvg(shape, !!selected)}
       </svg>
       <div className="quest-icon-center">
         <McIcon kind="item" id={iconItem} size={iconSize} />
       </div>
-      <Handle type="source" position={Position.Right} className="quest-handle" />
+
+      {selected && (
+        <div
+          className="quest-resize-handle nodrag nopan"
+          onPointerDown={handleResizePointerDown}
+          title="拖拽等比调整大小（0.1 步进）"
+        />
+      )}
+
+      {previewScale !== null && (
+        <div className="quest-size-badge">{previewScale.toFixed(1)}x</div>
+      )}
     </div>
   );
 }

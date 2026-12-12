@@ -195,15 +195,34 @@ public final class QuestRecipeCategory implements IRecipeCategory<QuestJivRecipe
             outputWidgets.add(ctx.slot(slot));
         }
 
-        UIElement body = ETUI.row(r -> r.gap(6).alignCross(Align.CENTER),
-                ETUI.row(r -> r.gap(2), inputWidgets),
-                ETUI.label("→").color(0xFF555555),
-                ETUI.row(r -> r.gap(2), outputWidgets)
-        );
+        UIElement body;
+        if (!inputWidgets.isEmpty() && !outputWidgets.isEmpty()) {
+            body = ETUI.row(r -> r.gap(6).alignCross(Align.CENTER),
+                    buildSlotGrid(inputWidgets, 4),
+                    ETUI.label("→").color(0xFF555555),
+                    buildSlotGrid(outputWidgets, 3)
+            );
+        } else if (!inputWidgets.isEmpty()) {
+            body = buildSlotGrid(inputWidgets, 7);
+        } else if (!outputWidgets.isEmpty()) {
+            body = buildSlotGrid(outputWidgets, 7);
+        } else {
+            body = ETUI.row(r -> r.gap(2));
+        }
 
         return ETUI.column(c -> {
             c.gap(4);
             c.padding(4);
         }, header, body);
+    }
+
+    private static UIElement buildSlotGrid(List<UIElement> widgets, int maxCols) {
+        int cols = Math.max(1, maxCols);
+        List<UIElement> rows = new ArrayList<>();
+        for (int i = 0; i < widgets.size(); i += cols) {
+            List<UIElement> slice = widgets.subList(i, Math.min(i + cols, widgets.size()));
+            rows.add(ETUI.row(r -> r.gap(2), slice));
+        }
+        return ETUI.column(c -> c.gap(2), rows);
     }
 }

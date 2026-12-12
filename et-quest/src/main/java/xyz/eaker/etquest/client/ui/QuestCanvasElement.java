@@ -3,13 +3,17 @@ package xyz.eaker.etquest.client.ui;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
+import xyz.eaker.etlib.api.ui.GuiGraphicsCanvas;
 import xyz.eaker.etlib.ui.core.Constraints;
 import xyz.eaker.etlib.ui.core.IUIEvent;
 import xyz.eaker.etlib.ui.core.Size;
 import xyz.eaker.etlib.ui.core.UIElement;
 import xyz.eaker.etlib.ui.render.IUICanvas;
+import xyz.eaker.etquest.ETQuestMod;
 import xyz.eaker.etquest.model.Chapter;
 import xyz.eaker.etquest.model.DependencyRequirement;
 import xyz.eaker.etquest.model.Quest;
@@ -24,8 +28,10 @@ import xyz.eaker.etquest.progress.QuestStatus;
 import xyz.eaker.etquest.progress.QuestTeamData;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -39,6 +45,24 @@ public final class QuestCanvasElement extends UIElement {
     private static final double NODE_BASE_SIZE = 26.0;
     private static final double MIN_ZOOM = 0.45;
     private static final double MAX_ZOOM = 2.25;
+    private static final Identifier DEPENDENCY_LINE_TEXTURE =
+            Identifier.fromNamespaceAndPath(ETQuestMod.MOD_ID, "textures/gui/dependency_line.png");
+    private static final int LINE_TEX_W = 64;
+    private static final int LINE_TEX_H = 8;
+
+    private final Map<String, ItemStack> iconCache = new HashMap<>();
+    private String iconCachePackHash = "";
+    private long iconCacheSecond = -1L;
+
+    private ItemStack cachedQuestIcon(QuestPackSnapshot snapshot, Quest quest) {
+        long nowSec = System.currentTimeMillis() / 1000L;
+        if (!iconCachePackHash.equals(snapshot.packHash()) || iconCacheSecond != nowSec) {
+            iconCache.clear();
+            iconCachePackHash = snapshot.packHash();
+            iconCacheSecond = nowSec;
+        }
+        return iconCache.computeIfAbsent(quest.id(), k -> QuestIconResolver.resolveQuestIcon(quest));
+    }
 
     private final Supplier<Chapter> chapterSupplier;
     private final Supplier<String> selectedQuestIdSupplier;
@@ -519,14 +543,14 @@ public final class QuestCanvasElement extends UIElement {
                 boolean selected = quest.id().equals(selectedQuestIdSupplier.get());
                 boolean isHovered = quest.id().equals(hoveredQuestId);
                 QuestShape shape = snapshot.effectiveShape(chapter, quest);
-                drawQuestNode(canvas, quest, shape, status, selected, isHovered);
+                drawQuestNode(canvas, snapshot, quest, shape, status, selected, isHovered);
             }
 
             // 3. Cross-chapter quest links
             for (QuestLink link : chapter.questLinks()) {
                 Quest linked = snapshot.findQuest(link.linkedQuest()).orElse(null);
                 if (linked != null) {
-                    drawQuestLinkNode(canvas, link, linked);
+                    drawQuestLinkNode(canvas, snapshot, link, linked);
                 }
             }
         }
@@ -592,16 +616,26 @@ public final class QuestCanvasElement extends UIElement {
                         ? Math.max(2.0, Math.min(4.5, 3.0 * zoom))
                         : Math.max(1.0, Math.min(2.2, 1.4 * zoom));
 
-                int baseColor = depDone ? 0xFF28B84C : 0xFFC80000;
-                int chevronColor = depDone ? 0xFF146E2A : 0xFF700000;
+                // Frustum culling: skip dependency lines completely outside the canvas viewport
+                int margin = (int) Math.ceil(halfW) + 2;
+                int minX = Math.min(x1, x2) - margin;
+                int maxX = Math.max(x1, x2) + margin;
+                int minY = Math.min(y1, y2) - margin;
+                int maxY = Math.max(y1, y2) + margin;
+                if (maxX < globalRect.x() || minX > globalRect.x() + globalRect.width()
+                        || maxY < globalRect.y() || minY > globalRect.y() + globalRect.height()) {
+                    continue;
+                }
 
-                drawChevronRibbon(canvas, x1, y1, x2, y2, halfW, baseColor, chevronColor);
+                int tintColor = depDone ? 0xFF28B84C : 0xFFC82828;
+                drawTexturedDependencyLine(canvas, x1, y1, x2, y2, halfW, tintColor);
             }
         }
     }
 
     private void drawQuestNode(
             IUICanvas canvas,
+            QuestPackSnapshot snapshot,
             Quest quest,
             QuestShape shape,
             QuestStatus status,
@@ -658,7 +692,7 @@ public final class QuestCanvasElement extends UIElement {
             }
         }
 
-        ItemStack icon = QuestIconResolver.resolveQuestIcon(quest);
+        ItemStack icon = cachedQuestIcon(snapshot, quest);
         if (!icon.isEmpty()) {
             int ix = cx - 8;
             int iy = cy - 8;
@@ -673,7 +707,7 @@ public final class QuestCanvasElement extends UIElement {
         }
     }
 
-    private void drawQuestLinkNode(IUICanvas canvas, QuestLink link, Quest linked) {
+    private void drawQuestLinkNode(IUICanvas canvas, QuestPackSnapshot snapshot, QuestLink link, Quest linked) {
         int nodeSize = Math.max(14, (int) Math.round(NODE_BASE_SIZE * link.size() * zoom));
         int cx = (int) Math.round(worldToScreenX(link.x()));
         int cy = (int) Math.round(worldToScreenY(link.y()));
@@ -681,7 +715,7 @@ public final class QuestCanvasElement extends UIElement {
         int top = cy - nodeSize / 2;
 
         canvas.drawBevelPanel(left, top, nodeSize, nodeSize, 0xFF4B4470, 0x44FFFFFF, 0x44000000, 0xFFAA99FF);
-        ItemStack icon = QuestIconResolver.resolveQuestIcon(linked);
+        ItemStack icon = cachedQuestIcon(snapshot, linked);
         if (!icon.isEmpty()) {
             float iconScale = (float) Math.max(0.35, Math.min(4.0, nodeSize / NODE_BASE_SIZE));
             if (Math.abs(iconScale - 1.0f) > 0.01f) {
@@ -832,16 +866,16 @@ public final class QuestCanvasElement extends UIElement {
     }
 
     /**
-     * Draws a GTNH-style solid ribbon with repeating darker directional chevrons pointing from (x1,y1) to (x2,y2).
-     * Mainline quests use a thicker ribbon; optional/branch quests use a thinner ribbon.
+     * FTB Quests-style rotated textured dependency ribbon:
+     * transforms the 2D pose matrix to (x1, y1) rotated along the segment angle and tiles
+     * the 64x8 chevron texture in coarse chunks (typically 1-4 draw calls per line).
      */
-    private static void drawChevronRibbon(
+    private static void drawTexturedDependencyLine(
             IUICanvas canvas,
             int x1, int y1,
             int x2, int y2,
             double halfW,
-            int baseColor,
-            int chevronColor
+            int tintColor
     ) {
         double dx = x2 - x1;
         double dy = y2 - y1;
@@ -849,61 +883,39 @@ public final class QuestCanvasElement extends UIElement {
         if (len < 2.0) {
             return;
         }
-        double ux = dx / len;
-        double uy = dy / len;
-        double px = -uy;
-        double py = ux;
+        int thickness = Math.max(2, (int) Math.round(halfW * 2.0));
+        int halfThick = thickness / 2;
+        int totalLen = (int) Math.ceil(len);
 
-        double period = Math.max(8.0, halfW * 3.4);
-        double stripeW = Math.max(1.8, halfW * 0.72);
-
-        // Fast path for axis-aligned horizontal or vertical ribbons
-        if (Math.abs(dy) < 0.5) {
-            int startX = Math.min(x1, x2);
-            int endX = Math.max(x1, x2);
-            int dir = x2 >= x1 ? 1 : -1;
-            int minY = (int) Math.floor(y1 - halfW);
-            int maxY = (int) Math.ceil(y1 + halfW);
-            for (int sy = minY; sy <= maxY; sy++) {
-                double av = Math.abs(sy - y1);
-                if (av > halfW) continue;
-                for (int sx = startX; sx <= endX; sx++) {
-                    double t = (sx - x1) * dir;
-                    double phase = ((t + av) % period + period) % period;
-                    canvas.fillRect(sx, sy, 1, 1, phase < stripeW ? chevronColor : baseColor);
-                }
+        if (canvas instanceof GuiGraphicsCanvas ggc) {
+            GuiGraphicsExtractor graphics = ggc.raw();
+            float angle = (float) Math.atan2(dy, dx);
+            var pose = graphics.pose();
+            pose.pushMatrix();
+            pose.translate(x1, y1);
+            pose.rotate(angle);
+            for (int offset = 0; offset < totalLen; offset += LINE_TEX_W) {
+                int segW = Math.min(LINE_TEX_W, totalLen - offset);
+                graphics.blit(
+                        RenderPipelines.GUI_TEXTURED,
+                        DEPENDENCY_LINE_TEXTURE,
+                        offset, -halfThick,
+                        0f, 0f,
+                        segW, thickness,
+                        segW, LINE_TEX_H,
+                        LINE_TEX_W, LINE_TEX_H,
+                        tintColor
+                );
             }
-            return;
-        }
-        if (Math.abs(dx) < 0.5) {
-            int startY = Math.min(y1, y2);
-            int endY = Math.max(y1, y2);
-            int dir = y2 >= y1 ? 1 : -1;
-            int minX = (int) Math.floor(x1 - halfW);
-            int maxX = (int) Math.ceil(x1 + halfW);
-            for (int sx = minX; sx <= maxX; sx++) {
-                double av = Math.abs(sx - x1);
-                if (av > halfW) continue;
-                for (int sy = startY; sy <= endY; sy++) {
-                    double t = (sy - y1) * dir;
-                    double phase = ((t + av) % period + period) % period;
-                    canvas.fillRect(sx, sy, 1, 1, phase < stripeW ? chevronColor : baseColor);
-                }
-            }
+            pose.popMatrix();
             return;
         }
 
-        // General angled ribbon: sub-pixel stride along t & v ensures zero gaps at any angle
-        double step = 0.6;
-        for (double t = 0.0; t <= len; t += step) {
-            double bx = x1 + ux * t;
-            double by = y1 + uy * t;
-            for (double v = -halfW; v <= halfW; v += step) {
-                int sx = (int) Math.round(bx + px * v);
-                int sy = (int) Math.round(by + py * v);
-                double phase = ((t + Math.abs(v)) % period + period) % period;
-                canvas.fillRect(sx, sy, 1, 1, phase < stripeW ? chevronColor : baseColor);
-            }
-        }
+        // Fallback for non-GuiGraphicsCanvas implementations
+        int minX = Math.min(x1, x2);
+        int minY = Math.min(y1, y2);
+        int w = Math.max(thickness, Math.abs(x2 - x1));
+        int h = Math.max(thickness, Math.abs(y2 - y1));
+        canvas.fillRect(minX, minY, w, h, tintColor);
     }
 }

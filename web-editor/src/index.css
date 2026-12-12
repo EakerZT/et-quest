@@ -61,10 +61,16 @@ html, body, #root { margin: 0; padding: 0; height: 100%; width: 100%; background
 .quest-icon-node { position: relative; display: flex; align-items: center; justify-content: center; cursor: grab; user-select: none; }
 .quest-icon-node:active { cursor: grabbing; }
 .quest-icon-node.selected { filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.7)); }
+.quest-icon-node.connect-target { filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.85)); }
 .quest-shape-svg { position: absolute; inset: 0; pointer-events: none; }
 .quest-icon-center { position: relative; z-index: 2; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.quest-handle { width: 7px !important; height: 7px !important; background: #60a5fa !important; border: 1px solid #13151a !important; opacity: 0.4; transition: opacity 0.12s; }
-.quest-icon-node:hover .quest-handle, .quest-icon-node.selected .quest-handle { opacity: 1; }
+.quest-connect-dot { width: 9px !important; height: 9px !important; top: -5px !important; left: 50% !important; transform: translateX(-50%) !important; background: #60a5fa !important; border: 1.5px solid #13151a !important; border-radius: 50% !important; opacity: 0.45; transition: opacity 0.12s, transform 0.12s; z-index: 6; cursor: crosshair !important; }
+.quest-icon-node:hover .quest-connect-dot, .quest-icon-node.selected .quest-connect-dot, .quest-connect-dot:hover { opacity: 1; transform: translateX(-50%) scale(1.2) !important; }
+.quest-drop-target { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; top: 0 !important; left: 0 !important; transform: none !important; border-radius: 6px !important; background: transparent !important; border: 0 !important; opacity: 0 !important; pointer-events: none !important; z-index: 5; }
+.quest-drop-target.active { pointer-events: all !important; cursor: crosshair !important; }
+.quest-resize-handle { position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; background: #f8fafc; border: 1.5px solid #2563eb; border-radius: 2px; cursor: nwse-resize; z-index: 7; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.quest-resize-handle:hover { background: #60a5fa; border-color: #ffffff; transform: scale(1.15); }
+.quest-size-badge { position: absolute; left: 50%; bottom: -20px; transform: translateX(-50%); background: rgba(19, 21, 26, 0.92); color: #93c5fd; border: 1px solid #3b82f6; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-family: ui-monospace, monospace; white-space: nowrap; pointer-events: none; z-index: 10; }
 .pill { background: #181c24; border: 1px solid #384052; border-radius: 4px; padding: 1px 5px; }
 
 .mc-icon-img { image-rendering: pixelated; object-fit: contain; flex-shrink: 0; display: block; }

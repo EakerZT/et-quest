@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyNodeChanges,
   Background,
+  ConnectionLineType,
   Controls,
   MiniMap,
   ReactFlow,
-  MarkerType,
   type Connection,
   type Edge,
   type Node,
@@ -32,6 +32,7 @@ import { api } from './api';
 import { getInitialUiLang, t, type UiLang } from './i18n';
 import type { AllQuestOption, Chapter, ChapterGroup, PackSummary, Quest, QuestDependency } from './types';
 import { QuestNode } from './components/QuestNode';
+import { StraightCenterEdge } from './components/StraightCenterEdge';
 import { InspectorPanel } from './components/InspectorPanel';
 import { LangModal } from './components/LangModal';
 import { NewQuestModal } from './components/NewQuestModal';
@@ -41,6 +42,8 @@ import { NewChapterModal } from './components/NewChapterModal';
 
 const WORLD_SCALE = 56;
 const nodeTypes = { quest: QuestNode };
+const edgeTypes = { straightCenter: StraightCenterEdge };
+const NODE_ORIGIN: [number, number] = [0.5, 0.5];
 
 function snapGrid(v: number): number {
   return Number.isFinite(v) ? Math.round(v * 2) / 2 : 0;
@@ -192,6 +195,28 @@ export function App() {
     loadPackAndChapter();
   }, [loadPackAndChapter]);
 
+  const mutateChapter = useCallback((updater: (prev: Chapter) => Chapter) => {
+    setChapter((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      setPast((h) => [...h.slice(-30), prev]);
+      setFuture([]);
+      setDirty(true);
+      return next;
+    });
+  }, []);
+
+  const handleResizeQuest = useCallback(
+    (questId: string, nextSize: number) => {
+      const clamped = Math.max(0.5, Math.min(3.0, Math.round(nextSize * 10) / 10));
+      mutateChapter((prev) => ({
+        ...prev,
+        quests: prev.quests.map((q) => (q.id === questId ? { ...q, size: clamped } : q)),
+      }));
+    },
+    [mutateChapter]
+  );
+
   // Synchronize React Flow controlled nodes ONLY when chapter data or lang changes (never on selection!)
   useEffect(() => {
     if (!chapter) {
@@ -212,21 +237,15 @@ export function App() {
         },
         selected: prevSelected.has(q.id),
         draggable: true,
-        data: { quest: q, resolvedTitle: resolveText(q.title) || q.id, defaultShape: chapterDefaultShape },
+        data: {
+          quest: q,
+          resolvedTitle: resolveText(q.title) || q.id,
+          defaultShape: chapterDefaultShape,
+          onResizeQuest: handleResizeQuest,
+        },
       }));
     });
-  }, [chapter, pack, resolveText]);
-
-  const mutateChapter = useCallback((updater: (prev: Chapter) => Chapter) => {
-    setChapter((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      setPast((h) => [...h.slice(-30), prev]);
-      setFuture([]);
-      setDirty(true);
-      return next;
-    });
-  }, []);
+  }, [chapter, pack, resolveText, handleResizeQuest]);
 
   const undo = () => {
     if (!chapter || past.length === 0) return;
@@ -271,10 +290,8 @@ export function App() {
             id: `${dep.id}->${q.id}`,
             source: dep.id,
             target: q.id,
-            markerEnd: { type: MarkerType.ArrowClosed, color: hidden ? '#94a3b8' : '#60a5fa' },
-            style: hidden
-              ? { stroke: '#64748b', strokeWidth: 1.5, strokeDasharray: '5 4', opacity: 0.7 }
-              : { stroke: '#64748b', strokeWidth: 2 },
+            type: 'straightCenter',
+            data: { hidden },
           });
         }
       }
@@ -794,6 +811,9 @@ export function App() {
             nodes={rfNodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            nodeOrigin={NODE_ORIGIN}
+            connectionLineType={ConnectionLineType.Straight}
             onNodesChange={onNodesChange}
             onNodeDragStop={onNodeDragStop}
             onEdgesChange={onEdgesChange}
@@ -815,22 +835,54 @@ export function App() {
             <MiniMap nodeColor="#3b82f6" maskColor="rgba(19, 21, 26, 0.7)" />
           </ReactFlow>
 
-          {selectedQuest && !inspectorOpen && (
-            <div className="selected-quest-bar">
-              <span className="selected-quest-bar-title">
-                {resolveText(selectedQuest.title) || selectedQuest.id}
-              </span>
-              <code className="pill" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                {selectedQuest.id}
-              </code>
-              <button className="btn btn-primary btn-sm" onClick={() => setInspectorOpen(true)}>
-                <Pencil size={11} /> {uiLang === 'zh' ? '编辑任务' : 'Edit Quest'}
-              </button>
-              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                {uiLang === 'zh' ? '（双击节点也可打开）' : '(or double-click node)'}
-              </span>
-            </div>
-          )}
+          {selectedQuest && !inspectorOpen && (() => {
+            const curSize =
+              Number.isFinite(selectedQuest.size) && selectedQuest.size! > 0 ? selectedQuest.size! : 1.0;
+            return (
+              <div className="selected-quest-bar">
+                <span className="selected-quest-bar-title">
+                  {resolveText(selectedQuest.title) || selectedQuest.id}
+                </span>
+                <code className="pill" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                  {selectedQuest.id}
+                </code>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  <button
+                    className="btn btn-sm"
+                    style={{ padding: '2px 6px' }}
+                    disabled={curSize <= 0.5}
+                    onClick={() => handleResizeQuest(selectedQuest.id, curSize - 0.1)}
+                    title={uiLang === 'zh' ? '缩小 0.1' : 'Decrease size by 0.1'}
+                  >
+                    -
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    style={{ padding: '2px 6px', fontFamily: 'ui-monospace, monospace' }}
+                    onClick={() => handleResizeQuest(selectedQuest.id, 1.0)}
+                    title={uiLang === 'zh' ? '重置为 1.0x' : 'Reset to 1.0x'}
+                  >
+                    {curSize.toFixed(1)}x
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    style={{ padding: '2px 6px' }}
+                    disabled={curSize >= 3.0}
+                    onClick={() => handleResizeQuest(selectedQuest.id, curSize + 0.1)}
+                    title={uiLang === 'zh' ? '放大 0.1' : 'Increase size by 0.1'}
+                  >
+                    +
+                  </button>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={() => setInspectorOpen(true)}>
+                  <Pencil size={11} /> {uiLang === 'zh' ? '编辑任务' : 'Edit Quest'}
+                </button>
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {uiLang === 'zh' ? '（双击编辑 · 顶部圆点拉线）' : '(double-click to edit · top dot to link)'}
+                </span>
+              </div>
+            );
+          })()}
 
           {status && (
             <div className={`status-banner ${status.kind}`} onClick={() => setStatus(null)}>
