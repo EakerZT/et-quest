@@ -14,7 +14,9 @@ import xyz.eaker.etquest.io.QuestPackLoader;
 import xyz.eaker.etquest.io.QuestValidationResult;
 import xyz.eaker.etquest.model.Chapter;
 import xyz.eaker.etquest.model.ChapterGroup;
+import xyz.eaker.etquest.model.IconRef;
 import xyz.eaker.etquest.model.PackConfig;
+import xyz.eaker.etquest.model.Quest;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.model.RewardTable;
 import xyz.eaker.etquest.progress.QuestProgressService;
@@ -150,6 +152,8 @@ public final class QuestEditorHttpServer {
                 handlePutLang(exchange, path);
             } else if ("GET".equals(method) && "/api/pack".equals(path)) {
                 handleGetPack(exchange);
+            } else if ("GET".equals(method) && "/api/quests".equals(path)) {
+                handleGetAllQuests(exchange);
             } else if ("PUT".equals(method) && "/api/pack".equals(path)) {
                 handlePutPack(exchange);
             } else if (path.startsWith("/api/chapters/")) {
@@ -286,6 +290,29 @@ public final class QuestEditorHttpServer {
         }
         out.add("chapters", chapterSummaries);
         out.addProperty("pack_hash", snapshot.packHash());
+        sendJson(exchange, 200, out);
+    }
+
+    private void handleGetAllQuests(HttpExchange exchange) throws IOException {
+        QuestPackSnapshot snapshot = QuestManager.getInstance().snapshot();
+        var ops = QuestPackLoader.jsonOps(QuestManager.getInstance().registries());
+        JsonArray arr = new JsonArray();
+        for (Chapter ch : snapshot.chapters()) {
+            String chTitle = ch.title().raw();
+            for (Quest q : ch.quests()) {
+                JsonObject obj = new JsonObject();
+                obj.addProperty("id", q.id());
+                obj.addProperty("chapter_id", ch.id());
+                obj.addProperty("chapter_title", chTitle);
+                obj.addProperty("title", q.title().raw());
+                if (!q.icon().isEmpty()) {
+                    IconRef.CODEC.encodeStart(ops, q.icon()).result().ifPresent(el -> obj.add("icon", el));
+                }
+                arr.add(obj);
+            }
+        }
+        JsonObject out = new JsonObject();
+        out.add("quests", arr);
         sendJson(exchange, 200, out);
     }
 

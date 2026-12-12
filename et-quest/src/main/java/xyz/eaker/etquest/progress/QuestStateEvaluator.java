@@ -2,6 +2,7 @@ package xyz.eaker.etquest.progress;
 
 import xyz.eaker.etquest.model.ProgressionMode;
 import xyz.eaker.etquest.model.Quest;
+import xyz.eaker.etquest.model.QuestDependency;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.reward.QuestReward;
 import xyz.eaker.etquest.task.ItemTaskGroup;
@@ -100,7 +101,8 @@ public final class QuestStateEvaluator {
         int startedDeps = 0;
         int validDeps = 0;
 
-        for (String depId : quest.dependencies()) {
+        for (QuestDependency depRef : quest.dependencies()) {
+            String depId = depRef.id();
             Quest dep = snapshot.findQuest(depId).orElse(null);
             if (dep == null) {
                 continue;
@@ -164,8 +166,8 @@ public final class QuestStateEvaluator {
                 return false;
             }
             if (quest.hideUntilDepsVisible()) {
-                for (String depId : quest.dependencies()) {
-                    Quest dep = snapshot.findQuest(depId).orElse(null);
+                for (QuestDependency depRef : quest.dependencies()) {
+                    Quest dep = snapshot.findQuest(depRef.id()).orElse(null);
                     if (dep != null && !isQuestVisible(snapshot, dep, team, visiting)) {
                         return false;
                     }

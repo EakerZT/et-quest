@@ -4,6 +4,7 @@ import xyz.eaker.etquest.io.QuestValidationResult.Issue;
 import xyz.eaker.etquest.model.Chapter;
 import xyz.eaker.etquest.model.ChapterGroup;
 import xyz.eaker.etquest.model.Quest;
+import xyz.eaker.etquest.model.QuestDependency;
 import xyz.eaker.etquest.model.QuestLink;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.model.RewardTable;
@@ -117,7 +118,8 @@ public final class QuestGraphValidator {
 
         for (Chapter chapter : chapters) {
             for (Quest quest : chapter.quests()) {
-                for (String depId : quest.dependencies()) {
+                for (QuestDependency dep : quest.dependencies()) {
+                    String depId = dep.id();
                     if (depId.equals(quest.id())) {
                         issues.add(Issue.error("SELF_DEPENDENCY", quest.id(), "Quest cannot depend on itself: " + quest.id()));
                     } else if (!questsById.containsKey(depId)) {
@@ -175,7 +177,8 @@ public final class QuestGraphValidator {
 
         Quest quest = questsById.get(current);
         if (quest != null) {
-            for (String dep : quest.dependencies()) {
+            for (QuestDependency depObj : quest.dependencies()) {
+                String dep = depObj.id();
                 if (!questsById.containsKey(dep) || dep.equals(current)) {
                     continue;
                 }

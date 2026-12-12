@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyNodeChanges,
   Background,
@@ -20,6 +20,7 @@ import {
   Globe,
   Languages,
   LayoutGrid,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -29,7 +30,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { getInitialUiLang, t, type UiLang } from './i18n';
-import type { Chapter, ChapterGroup, PackSummary, Quest } from './types';
+import type { AllQuestOption, Chapter, ChapterGroup, PackSummary, Quest, QuestDependency } from './types';
 import { QuestNode } from './components/QuestNode';
 import { InspectorPanel } from './components/InspectorPanel';
 import { LangModal } from './components/LangModal';
@@ -45,6 +46,20 @@ function snapGrid(v: number): number {
   return Number.isFinite(v) ? Math.round(v * 2) / 2 : 0;
 }
 
+function normalizeDependencies(deps?: unknown[]): QuestDependency[] {
+  if (!Array.isArray(deps)) return [];
+  const out: QuestDependency[] = [];
+  for (const raw of deps) {
+    if (typeof raw === 'string' && raw) {
+      out.push({ id: raw, hide_line: false });
+    } else if (raw && typeof raw === 'object' && 'id' in raw && typeof (raw as QuestDependency).id === 'string') {
+      const obj = raw as QuestDependency;
+      out.push({ id: obj.id, hide_line: !!obj.hide_line });
+    }
+  }
+  return out;
+}
+
 function normalizeChapter(ch: Chapter): Chapter {
   return {
     ...ch,
@@ -52,7 +67,7 @@ function normalizeChapter(ch: Chapter): Chapter {
       ...q,
       x: typeof q.x === 'number' && Number.isFinite(q.x) ? q.x : 0,
       y: typeof q.y === 'number' && Number.isFinite(q.y) ? q.y : 0,
-      dependencies: q.dependencies ?? [],
+      dependencies: normalizeDependencies(q.dependencies as unknown[]),
       task_groups: q.task_groups ?? [],
       rewards: q.rewards ?? [],
     })),
@@ -72,11 +87,34 @@ export function App() {
   const [editingChapter, setEditingChapter] = useState<Chapter | null>(null);
 
   const [pack, setPack] = useState<PackSummary | null>(null);
+  const [allQuests, setAllQuests] = useState<AllQuestOption[]>([]);
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [rfNodes, setRfNodes] = useState<Node[]>([]);
   const [selectedQuestId, setSelectedQuestId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const shiftHeldRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') shiftHeldRef.current = true;
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') shiftHeldRef.current = false;
+    };
+    const onBlur = () => {
+      shiftHeldRef.current = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
 
   const [past, setPast] = useState<Chapter[]>([]);
   const [future, setFuture] = useState<Chapter[]>([]);
@@ -114,13 +152,19 @@ export function App() {
   const loadPackAndChapter = useCallback(
     async (preferredChapterId?: string) => {
       try {
-        const [p] = await Promise.all([api.getPack(), loadLangFiles()]);
+        const [p, qRes] = await Promise.all([
+          api.getPack(),
+          api.getAllQuests().catch(() => ({ quests: [] as AllQuestOption[] })),
+          loadLangFiles(),
+        ]);
         setPack(p);
+        setAllQuests(qRes.quests ?? []);
         const targetId = preferredChapterId ?? p.chapters[0]?.id;
         if (targetId) {
           const ch = normalizeChapter(await api.getChapter(targetId));
           setChapter(ch);
           setSelectedQuestId(null);
+          setInspectorOpen(false);
           setPast([]);
           setFuture([]);
           setDirty(false);
@@ -192,19 +236,35 @@ export function App() {
     setDirty(true);
   };
 
+  const mergedAllQuests: AllQuestOption[] = useMemo(() => {
+    const others = chapter ? allQuests.filter((q) => q.chapter_id !== chapter.id) : allQuests;
+    if (!chapter) return others;
+    const current: AllQuestOption[] = chapter.quests.map((q) => ({
+      id: q.id,
+      chapter_id: chapter.id,
+      chapter_title: chapter.title || chapter.id,
+      title: q.title || q.id,
+      icon: q.icon,
+    }));
+    return [...current, ...others];
+  }, [allQuests, chapter]);
+
   const edges: Edge[] = useMemo(() => {
     if (!chapter) return [];
     const inChapter = new Set(chapter.quests.map((q) => q.id));
     const list: Edge[] = [];
     for (const q of chapter.quests) {
       for (const dep of q.dependencies ?? []) {
-        if (inChapter.has(dep)) {
+        if (inChapter.has(dep.id)) {
+          const hidden = !!dep.hide_line;
           list.push({
-            id: `${dep}->${q.id}`,
-            source: dep,
+            id: `${dep.id}->${q.id}`,
+            source: dep.id,
             target: q.id,
-            markerEnd: { type: MarkerType.ArrowClosed, color: '#60a5fa' },
-            style: { stroke: '#64748b', strokeWidth: 2 },
+            markerEnd: { type: MarkerType.ArrowClosed, color: hidden ? '#94a3b8' : '#60a5fa' },
+            style: hidden
+              ? { stroke: '#64748b', strokeWidth: 1.5, strokeDasharray: '5 4', opacity: 0.7 }
+              : { stroke: '#64748b', strokeWidth: 2 },
           });
         }
       }
@@ -245,7 +305,7 @@ export function App() {
           ...prev,
           quests: prev.quests.map((q) => ({
             ...q,
-            dependencies: (q.dependencies ?? []).filter((dep) => !removeSet.has(`${dep}->${q.id}`)),
+            dependencies: (q.dependencies ?? []).filter((dep) => !removeSet.has(`${dep.id}->${q.id}`)),
           })),
         };
       });
@@ -256,13 +316,19 @@ export function App() {
   const onConnect = useCallback(
     (conn: Connection) => {
       if (!conn.source || !conn.target || conn.source === conn.target) return;
+      const hideLine = shiftHeldRef.current;
       mutateChapter((prev) => ({
         ...prev,
         quests: prev.quests.map((q) => {
           if (q.id !== conn.target) return q;
-          const deps = new Set(q.dependencies ?? []);
-          deps.add(conn.source!);
-          return { ...q, dependencies: Array.from(deps) };
+          const existing = q.dependencies ?? [];
+          const idx = existing.findIndex((d) => d.id === conn.source);
+          if (idx >= 0) {
+            const copy = [...existing];
+            copy[idx] = { id: conn.source!, hide_line: hideLine };
+            return { ...q, dependencies: copy };
+          }
+          return { ...q, dependencies: [...existing, { id: conn.source!, hide_line: hideLine }] };
         }),
       }));
     },
@@ -291,7 +357,7 @@ export function App() {
           }
         : undefined,
       title: `@${dotPrefix}.title`,
-      dependencies: selectedQuestId ? [selectedQuestId] : [],
+      dependencies: selectedQuestId ? [{ id: selectedQuestId, hide_line: false }] : [],
       task_groups: [],
       rewards: [],
     };
@@ -356,10 +422,10 @@ export function App() {
             description: (q.description ?? []).map((line) => rewriteRef(line) ?? line),
           };
         }
-        if (q.dependencies?.includes(oldId)) {
+        if (q.dependencies?.some((d) => d.id === oldId)) {
           return {
             ...q,
-            dependencies: q.dependencies.map((d) => (d === oldId ? newId : d)),
+            dependencies: q.dependencies.map((d) => (d.id === oldId ? { ...d, id: newId } : d)),
           };
         }
         return q;
@@ -722,7 +788,14 @@ export function App() {
             onNodeDragStop={onNodeDragStop}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            onPaneClick={() => setSelectedQuestId(null)}
+            onNodeDoubleClick={(_event, node) => {
+              setSelectedQuestId(node.id);
+              setInspectorOpen(true);
+            }}
+            onPaneClick={() => {
+              setSelectedQuestId(null);
+              setInspectorOpen(false);
+            }}
             nodesDraggable
             fitView
             colorMode="dark"
@@ -732,44 +805,66 @@ export function App() {
             <MiniMap nodeColor="#3b82f6" maskColor="rgba(19, 21, 26, 0.7)" />
           </ReactFlow>
 
+          {selectedQuest && !inspectorOpen && (
+            <div className="selected-quest-bar">
+              <span className="selected-quest-bar-title">
+                {resolveText(selectedQuest.title) || selectedQuest.id}
+              </span>
+              <code className="pill" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                {selectedQuest.id}
+              </code>
+              <button className="btn btn-primary btn-sm" onClick={() => setInspectorOpen(true)}>
+                <Pencil size={11} /> {uiLang === 'zh' ? '编辑任务' : 'Edit Quest'}
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                {uiLang === 'zh' ? '（双击节点也可打开）' : '(or double-click node)'}
+              </span>
+            </div>
+          )}
+
           {status && (
             <div className={`status-banner ${status.kind}`} onClick={() => setStatus(null)}>
               {status.text}
             </div>
           )}
         </main>
-
-        {selectedQuest && chapter && (
-          <InspectorPanel
-            uiLang={uiLang}
-            packLocale={packLocale}
-            quest={selectedQuest}
-            rewardTableIds={(pack?.reward_tables ?? []).map((t) => t.id)}
-            activeLangMap={packLocale === 'zh_cn' ? zhCn : enUs}
-            onUpdateActiveLangEntry={handleActiveLangUpdate}
-            onRenameId={handleRenameQuestId}
-            onChange={(updated) => {
-              mutateChapter((prev) => ({
-                ...prev,
-                quests: prev.quests.map((q) => (q.id === selectedQuest.id ? updated : q)),
-              }));
-            }}
-            onDelete={() => {
-              const targetId = selectedQuest.id;
-              mutateChapter((prev) => ({
-                ...prev,
-                quests: prev.quests
-                  .filter((q) => q.id !== targetId)
-                  .map((q) => ({
-                    ...q,
-                    dependencies: (q.dependencies ?? []).filter((d) => d !== targetId),
-                  })),
-              }));
-              setSelectedQuestId(null);
-            }}
-          />
-        )}
       </div>
+
+      {inspectorOpen && selectedQuest && chapter && (
+        <InspectorPanel
+          uiLang={uiLang}
+          packLocale={packLocale}
+          chapterId={chapter.id}
+          quest={selectedQuest}
+          allQuests={mergedAllQuests}
+          rewardTableIds={(pack?.reward_tables ?? []).map((t) => t.id)}
+          activeLangMap={packLocale === 'zh_cn' ? zhCn : enUs}
+          resolveText={resolveText}
+          onUpdateActiveLangEntry={handleActiveLangUpdate}
+          onRenameId={handleRenameQuestId}
+          onChange={(updated) => {
+            mutateChapter((prev) => ({
+              ...prev,
+              quests: prev.quests.map((q) => (q.id === selectedQuest.id ? updated : q)),
+            }));
+          }}
+          onDelete={() => {
+            const targetId = selectedQuest.id;
+            mutateChapter((prev) => ({
+              ...prev,
+              quests: prev.quests
+                .filter((q) => q.id !== targetId)
+                .map((q) => ({
+                  ...q,
+                  dependencies: (q.dependencies ?? []).filter((d) => d.id !== targetId),
+                })),
+            }));
+            setInspectorOpen(false);
+            setSelectedQuestId(null);
+          }}
+          onClose={() => setInspectorOpen(false)}
+        />
+      )}
 
       {langModalOpen && (
         <LangModal

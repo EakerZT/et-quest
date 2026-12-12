@@ -4,6 +4,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import xyz.eaker.etlib.api.ui.ETScreen;
@@ -168,6 +169,22 @@ public final class QuestScreen extends ETScreen {
     }
 
     @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        if (canvasElement != null) {
+            canvasElement.renderTooltipOverlay(graphics, this.font, this.width, this.height, mouseX, mouseY);
+        }
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean isDoubleClick) {
+        if (canvasElement != null && canvasElement.handleFrozenTooltipClick(event.x(), event.y(), event.button())) {
+            return true;
+        }
+        return super.mouseClicked(event, isDoubleClick);
+    }
+
+    @Override
     public void removed() {
         savedChapterId = this.selectedChapterId;
         savedQuestId = this.selectedQuestId;
@@ -189,6 +206,10 @@ public final class QuestScreen extends ETScreen {
     public boolean keyPressed(KeyEvent event) {
         // ESC always closes the quest book immediately
         if (event.isEscape()) {
+            if (canvasElement != null && canvasElement.isTooltipFrozen()) {
+                canvasElement.clearFrozenTooltip();
+                return true;
+            }
             this.onClose();
             return true;
         }

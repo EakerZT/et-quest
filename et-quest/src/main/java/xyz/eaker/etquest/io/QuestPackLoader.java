@@ -20,6 +20,7 @@ import xyz.eaker.etquest.model.IconRef;
 import xyz.eaker.etquest.model.PackConfig;
 import xyz.eaker.etquest.model.ProgressionMode;
 import xyz.eaker.etquest.model.Quest;
+import xyz.eaker.etquest.model.QuestDependency;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.model.QuestShape;
 import xyz.eaker.etquest.model.RewardTable;
@@ -176,7 +177,7 @@ public final class QuestPackLoader {
                 IconRef.ofItem("minecraft:crafting_table"), 1.0,
                 TextRef.ofString("Crafting Table"),
                 List.of(TextRef.ofString("Craft a Crafting Table. Hover the slot and press R to inspect recipes in JIV.")),
-                List.of("getting_started/welcome"),
+                List.of(QuestDependency.of("getting_started/welcome")),
                 DependencyRequirement.ALL_COMPLETED,
                 0,
                 false, false, false, false, 0,

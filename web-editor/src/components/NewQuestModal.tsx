@@ -21,8 +21,18 @@ interface Props {
 
 const SHORT_ID_REGEX = /^[a-z0-9_.-]+$/;
 
+function generateShortId(chapterId: string, existingFullIds: Set<string>): string {
+  for (let i = 0; i < 32; i++) {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    if (!existingFullIds.has(`${chapterId}/${id}`)) return id;
+  }
+  return Math.random().toString(16).slice(2, 10);
+}
+
 export function NewQuestModal({ uiLang, packLocale, chapterId, existingIds, onCreate, onClose }: Props) {
-  const [shortId, setShortId] = useState('');
+  const [shortId, setShortId] = useState(() => generateShortId(chapterId, existingIds));
   const [title, setTitle] = useState('');
   const [iconItem, setIconItem] = useState('minecraft:book');
   const [iconComponents, setIconComponents] = useState<Record<string, unknown> | undefined>(undefined);

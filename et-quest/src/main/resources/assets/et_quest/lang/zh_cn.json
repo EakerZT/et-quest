@@ -29,5 +29,10 @@
   "et_quest.toast.completed": "任务完成！",
   "et_quest.chat.quest_completed": "恭喜 %s 完成任务 %s",
   "et_quest.jiv.category.title": "任务",
-  "et_quest.jiv.view_in_book": "在任务书中查看"
+  "et_quest.jiv.view_in_book": "在任务书中查看",
+  "et_quest.ui.tooltip.prerequisites": "前置任务(%s)",
+  "et_quest.ui.tooltip.dep_mode.and": "全部完成",
+  "et_quest.ui.tooltip.dep_mode.or": "任选其一",
+  "et_quest.ui.tooltip.hold_shift": "按住 Shift 冻结以点击依赖",
+  "et_quest.ui.tooltip.frozen_hint": "点击依赖项跳转到对应任务"
 }

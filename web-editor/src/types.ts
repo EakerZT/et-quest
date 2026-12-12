@@ -81,6 +81,19 @@ export interface ChoiceReward {
 
 export type QuestReward = ItemReward | XpReward | ChoiceReward;
 
+export interface QuestDependency {
+  id: string;
+  hide_line?: boolean;
+}
+
+export interface AllQuestOption {
+  id: string;
+  chapter_id: string;
+  chapter_title: string;
+  title: string;
+  icon?: IconRef;
+}
+
 export interface Quest {
   id: string;
   x: number;
@@ -91,7 +104,7 @@ export interface Quest {
   icon_scale?: number;
   title?: string;
   description?: string[];
-  dependencies: string[];
+  dependencies: QuestDependency[];
   dependency_requirement?: 'all_completed' | 'one_completed' | 'all_started' | 'one_started';
   min_required_dependencies?: number;
   hide_until_deps_complete?: boolean;

@@ -1,4 +1,4 @@
-import type { Chapter, PackSummary, RegistryEntry, ValidationResponse } from './types';
+import type { AllQuestOption, Chapter, PackSummary, RegistryEntry, ValidationResponse } from './types';
 
 export function itemIconUrl(itemId?: string): string | null {
   if (!itemId) return null;
@@ -51,6 +51,7 @@ export interface PlayerInventoryResponse {
 
 export const api = {
   getPack: () => request<PackSummary>('/api/pack'),
+  getAllQuests: () => request<{ quests: AllQuestOption[] }>('/api/quests'),
   getPlayerInventory: () => request<PlayerInventoryResponse>('/api/player/inventory'),
   putPack: (payload: {
     config?: Record<string, unknown>;

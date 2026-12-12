@@ -29,5 +29,10 @@
   "et_quest.toast.completed": "Quest Complete!",
   "et_quest.chat.quest_completed": "Congratulations %s on completing quest %s",
   "et_quest.jiv.category.title": "Quests",
-  "et_quest.jiv.view_in_book": "View in Quest Book"
+  "et_quest.jiv.view_in_book": "View in Quest Book",
+  "et_quest.ui.tooltip.prerequisites": "Prerequisites (%s)",
+  "et_quest.ui.tooltip.dep_mode.and": "All Required",
+  "et_quest.ui.tooltip.dep_mode.or": "Any One",
+  "et_quest.ui.tooltip.hold_shift": "Hold Shift to freeze & click",
+  "et_quest.ui.tooltip.frozen_hint": "Click a prerequisite to jump"
 }

@@ -124,8 +124,8 @@ public final class QuestPackSnapshot {
             }
         }
         for (Quest q : qMap.values()) {
-            for (String depId : q.dependencies()) {
-                depMap.computeIfAbsent(depId, k -> new ArrayList<>()).add(q.id());
+            for (QuestDependency dep : q.dependencies()) {
+                depMap.computeIfAbsent(dep.id(), k -> new ArrayList<>()).add(q.id());
             }
         }
         Map<String, List<String>> frozenDeps = new LinkedHashMap<>();

@@ -2,6 +2,7 @@ package xyz.eaker.etquesteditor.layout;
 
 import xyz.eaker.etquest.model.Chapter;
 import xyz.eaker.etquest.model.Quest;
+import xyz.eaker.etquest.model.QuestDependency;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -108,7 +109,8 @@ public final class DagAutoLayout {
         int depth = 0;
         Quest q = byId.get(questId);
         if (q != null) {
-            for (String dep : q.dependencies()) {
+            for (QuestDependency depObj : q.dependencies()) {
+                String dep = depObj.id();
                 if (byId.containsKey(dep) && !dep.equals(questId)) {
                     depth = Math.max(depth, computeDepth(dep, byId, memo, visiting) + 1);
                 }
@@ -122,7 +124,8 @@ public final class DagAutoLayout {
     private static double barycenterY(Quest q, Map<String, Quest> byId, Map<String, Double> assignedY) {
         double sum = 0.0;
         int count = 0;
-        for (String dep : q.dependencies()) {
+        for (QuestDependency depObj : q.dependencies()) {
+            String dep = depObj.id();
             if (byId.containsKey(dep) && assignedY.containsKey(dep)) {
                 sum += assignedY.get(dep);
                 count++;

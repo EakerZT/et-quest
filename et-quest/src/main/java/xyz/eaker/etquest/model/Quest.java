@@ -23,7 +23,7 @@ public record Quest(
         double iconScale,
         TextRef title,
         List<TextRef> description,
-        List<String> dependencies,
+        List<QuestDependency> dependencies,
         DependencyRequirement dependencyRequirement,
         int minRequiredDependencies,
         boolean hideUntilDepsComplete,
@@ -64,7 +64,7 @@ public record Quest(
     }
 
     private record Rules(
-            List<String> dependencies,
+            List<QuestDependency> dependencies,
             DependencyRequirement dependencyRequirement,
             int minRequiredDependencies,
             boolean hideUntilDepsComplete,
@@ -79,7 +79,7 @@ public record Quest(
             boolean hideTextUntilComplete
     ) {
         static final MapCodec<Rules> MAP_CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
-                Codec.STRING.listOf().optionalFieldOf("dependencies", List.of()).forGetter(Rules::dependencies),
+                QuestDependency.CODEC.listOf().optionalFieldOf("dependencies", List.of()).forGetter(Rules::dependencies),
                 DependencyRequirement.CODEC.optionalFieldOf("dependency_requirement", DependencyRequirement.ALL_COMPLETED).forGetter(Rules::dependencyRequirement),
                 Codec.INT.optionalFieldOf("min_required_dependencies", 0).forGetter(Rules::minRequiredDependencies),
                 Codec.BOOL.optionalFieldOf("hide_until_deps_complete", false).forGetter(Rules::hideUntilDepsComplete),

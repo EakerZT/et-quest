@@ -1,5 +1,9 @@
 package xyz.eaker.etquest.client.ui;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import xyz.eaker.etlib.ui.core.Constraints;
 import xyz.eaker.etlib.ui.core.IUIEvent;
@@ -7,7 +11,9 @@ import xyz.eaker.etlib.ui.core.Size;
 import xyz.eaker.etlib.ui.core.UIElement;
 import xyz.eaker.etlib.ui.render.IUICanvas;
 import xyz.eaker.etquest.model.Chapter;
+import xyz.eaker.etquest.model.DependencyRequirement;
 import xyz.eaker.etquest.model.Quest;
+import xyz.eaker.etquest.model.QuestDependency;
 import xyz.eaker.etquest.model.QuestLink;
 import xyz.eaker.etquest.model.QuestPackSnapshot;
 import xyz.eaker.etquest.model.QuestShape;
@@ -17,6 +23,7 @@ import xyz.eaker.etquest.progress.QuestStateEvaluator;
 import xyz.eaker.etquest.progress.QuestStatus;
 import xyz.eaker.etquest.progress.QuestTeamData;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -50,6 +57,232 @@ public final class QuestCanvasElement extends UIElement {
     private boolean dragging = false;
     private double dragDistance = 0.0;
     private String hoveredQuestId = null;
+
+    // Vanilla-style freezeable node tooltip state
+    private String frozenTooltipQuestId = null;
+    private int frozenTooltipX = 0;
+    private int frozenTooltipY = 0;
+    private int lastTooltipX = 0;
+    private int lastTooltipY = 0;
+    private int lastTooltipW = 0;
+    private int lastTooltipH = 0;
+    private boolean lastTooltipVisible = false;
+    private final List<TooltipDepHitbox> tooltipDepHitboxes = new ArrayList<>();
+
+    private record TooltipDepHitbox(String questId, int x, int y, int w, int h) {
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + w && my >= y && my < y + h;
+        }
+    }
+
+    public void clearFrozenTooltip() {
+        this.frozenTooltipQuestId = null;
+        this.lastTooltipVisible = false;
+        this.tooltipDepHitboxes.clear();
+    }
+
+    public boolean isTooltipFrozen() {
+        return this.frozenTooltipQuestId != null;
+    }
+
+    public boolean handleFrozenTooltipClick(double mx, double my, int button) {
+        if (frozenTooltipQuestId == null || !lastTooltipVisible) {
+            return false;
+        }
+        boolean insideBox = mx >= lastTooltipX && mx < lastTooltipX + lastTooltipW
+                && my >= lastTooltipY && my < lastTooltipY + lastTooltipH;
+        if (insideBox) {
+            if (button == 0) {
+                for (TooltipDepHitbox hitbox : tooltipDepHitboxes) {
+                    if (hitbox.contains(mx, my)) {
+                        String targetId = hitbox.questId();
+                        clearFrozenTooltip();
+                        onJumpToQuestId.accept(targetId);
+                        return true;
+                    }
+                }
+            }
+            return true;
+        }
+        clearFrozenTooltip();
+        return false;
+    }
+
+    public void renderTooltipOverlay(
+            GuiGraphicsExtractor graphics,
+            Font font,
+            int screenW,
+            int screenH,
+            int mouseX,
+            int mouseY
+    ) {
+        Chapter chapter = chapterSupplier.get();
+        if (chapter == null) {
+            clearFrozenTooltip();
+            return;
+        }
+        ClientQuestState state = ClientQuestState.getInstance();
+        QuestPackSnapshot snapshot = state.snapshot();
+        QuestTeamData team = state.teamData();
+
+        Quest hovered = findQuestAt(chapter, snapshot, team, mouseX, mouseY);
+        boolean shiftDown = Minecraft.getInstance().hasShiftDown();
+
+        if (frozenTooltipQuestId != null) {
+            Quest frozenQuest = snapshot.findQuest(frozenTooltipQuestId).orElse(null);
+            if (frozenQuest == null || frozenQuest.dependencies().isEmpty()) {
+                clearFrozenTooltip();
+            } else if (!shiftDown) {
+                boolean insideBox = lastTooltipVisible
+                        && mouseX >= lastTooltipX - 2 && mouseX <= lastTooltipX + lastTooltipW + 2
+                        && mouseY >= lastTooltipY - 2 && mouseY <= lastTooltipY + lastTooltipH + 2;
+                boolean stillOnNode = hovered != null && frozenTooltipQuestId.equals(hovered.id());
+                if (!insideBox && !stillOnNode) {
+                    clearFrozenTooltip();
+                }
+            }
+        } else if (hovered != null && !hovered.dependencies().isEmpty() && shiftDown) {
+            frozenTooltipQuestId = hovered.id();
+            frozenTooltipX = mouseX + 12;
+            frozenTooltipY = mouseY - 12;
+        }
+
+        boolean frozen = frozenTooltipQuestId != null;
+        Quest activeQuest = frozen
+                ? snapshot.findQuest(frozenTooltipQuestId).orElse(null)
+                : hovered;
+        if (activeQuest == null) {
+            lastTooltipVisible = false;
+            tooltipDepHitboxes.clear();
+            return;
+        }
+
+        String title = activeQuest.title().toComponent().getString();
+        if (title.isEmpty()) {
+            title = activeQuest.id();
+        }
+
+        List<QuestDependency> deps = activeQuest.dependencies();
+        boolean hasDeps = !deps.isEmpty();
+
+        String prereqHeader = null;
+        List<String> depLabels = new ArrayList<>();
+        List<Boolean> depDoneFlags = new ArrayList<>();
+        String hintLine = null;
+
+        int maxTextW = font.width(title);
+        if (hasDeps) {
+            boolean isOr = activeQuest.dependencyRequirement() == DependencyRequirement.ONE_COMPLETED
+                    || activeQuest.dependencyRequirement() == DependencyRequirement.ONE_STARTED;
+            String modeLabel = Component.translatable(
+                    isOr ? "et_quest.ui.tooltip.dep_mode.or" : "et_quest.ui.tooltip.dep_mode.and"
+            ).getString();
+            prereqHeader = Component.translatable("et_quest.ui.tooltip.prerequisites", modeLabel).getString();
+            maxTextW = Math.max(maxTextW, font.width(prereqHeader));
+
+            for (QuestDependency depRef : deps) {
+                Quest depQuest = snapshot.findQuest(depRef.id()).orElse(null);
+                String depName = depQuest != null ? depQuest.title().toComponent().getString() : depRef.id();
+                if (depName.isEmpty()) {
+                    depName = depRef.id();
+                }
+                String line = "- " + depName;
+                depLabels.add(line);
+                depDoneFlags.add(team.isQuestCompleted(depRef.id()));
+                maxTextW = Math.max(maxTextW, font.width(line));
+            }
+
+            hintLine = Component.translatable(
+                    frozen ? "et_quest.ui.tooltip.frozen_hint" : "et_quest.ui.tooltip.hold_shift"
+            ).getString();
+            maxTextW = Math.max(maxTextW, font.width(hintLine));
+        }
+
+        int padX = 6;
+        int padY = 5;
+        int lineH = 10;
+        int boxW = maxTextW + padX * 2;
+        int boxH = padY * 2 + lineH;
+        if (hasDeps) {
+            boxH += 2 + lineH + deps.size() * lineH + 3 + lineH;
+        }
+
+        int tx;
+        int ty;
+        if (frozen) {
+            tx = Math.max(4, Math.min(screenW - boxW - 4, frozenTooltipX));
+            ty = Math.max(4, Math.min(screenH - boxH - 4, frozenTooltipY));
+            frozenTooltipX = tx;
+            frozenTooltipY = ty;
+        } else {
+            tx = mouseX + 12;
+            if (tx + boxW > screenW - 4) {
+                tx = mouseX - boxW - 12;
+            }
+            tx = Math.max(4, Math.min(screenW - boxW - 4, tx));
+            ty = Math.max(4, Math.min(screenH - boxH - 4, mouseY - 12));
+        }
+
+        lastTooltipX = tx;
+        lastTooltipY = ty;
+        lastTooltipW = boxW;
+        lastTooltipH = boxH;
+        lastTooltipVisible = true;
+        tooltipDepHitboxes.clear();
+
+        drawVanillaTooltipBox(graphics, tx, ty, boxW, boxH, frozen);
+
+        int curY = ty + padY;
+        graphics.text(font, title, tx + padX, curY, 0xFFFFFFFF, true);
+        curY += lineH;
+
+        if (hasDeps) {
+            curY += 2;
+            graphics.text(font, prereqHeader, tx + padX, curY, 0xFFCCCCCC, true);
+            curY += lineH;
+
+            for (int i = 0; i < deps.size(); i++) {
+                String depId = deps.get(i).id();
+                String label = depLabels.get(i);
+                boolean done = depDoneFlags.get(i);
+                int color = done ? 0xFF55FF55 : 0xFFFF5555;
+
+                TooltipDepHitbox hitbox = new TooltipDepHitbox(depId, tx + 3, curY - 1, boxW - 6, lineH);
+                tooltipDepHitboxes.add(hitbox);
+
+                if (frozen && hitbox.contains(mouseX, mouseY)) {
+                    graphics.fill(hitbox.x(), hitbox.y(), hitbox.x() + hitbox.w(), hitbox.y() + hitbox.h(), 0x38FFFFFF);
+                    color = done ? 0xFF88FF88 : 0xFFFF8888;
+                }
+                graphics.text(font, label, tx + padX, curY, color, true);
+                curY += lineH;
+            }
+
+            curY += 3;
+            graphics.text(font, hintLine, tx + padX, curY, frozen ? 0xFF88AAFF : 0xFF888888, true);
+        }
+    }
+
+    private static void drawVanillaTooltipBox(
+            GuiGraphicsExtractor graphics,
+            int x, int y, int w, int h,
+            boolean frozen
+    ) {
+        int bg = 0xF0100010;
+        int borderTop = frozen ? 0xA07050FF : 0x505000FF;
+        int borderBottom = frozen ? 0xA03828AA : 0x5028007F;
+
+        // Vanilla cross-corner tooltip background
+        graphics.fill(x + 1, y, x + w - 1, y + 1, bg);
+        graphics.fill(x + 1, y + h - 1, x + w - 1, y + h, bg);
+        graphics.fill(x, y + 1, x + w, y + h - 1, bg);
+
+        // Vanilla purple gradient inner border
+        graphics.fill(x + 1, y + 1, x + w - 1, y + 2, borderTop);
+        graphics.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, borderBottom);
+        graphics.fillGradient(x + 1, y + 2, x + 2, y + h - 2, borderTop, borderBottom);
+        graphics.fillGradient(x + w - 2, y + 2, x + w - 1, y + h - 2, borderTop, borderBottom);
+    }
 
     public QuestCanvasElement(
             Supplier<Chapter> chapterSupplier,
@@ -296,19 +529,6 @@ public final class QuestCanvasElement extends UIElement {
                     drawQuestLinkNode(canvas, link, linked);
                 }
             }
-
-            // 4. Hovered quest tooltip label
-            if (hovered != null) {
-                String title = hovered.title().toComponent().getString();
-                if (!title.isEmpty()) {
-                    int tw = canvas.measureTextWidth(title) + 8;
-                    int tx = (int) Math.min(x + w - tw - 4, Math.max(x + 4, lastMouseX + 10));
-                    int ty = (int) Math.max(y + 4, lastMouseY - 14);
-                    canvas.fillRect(tx, ty, tw, 13, 0xE6101018);
-                    canvas.drawBorder(tx, ty, tw, 13, 0xFF555566);
-                    canvas.drawText(title, tx + 4, ty + 3, 0xFFFFFFFF, true);
-                }
-            }
         }
         canvas.popScissor();
     }
@@ -347,7 +567,11 @@ public final class QuestCanvasElement extends UIElement {
             int x2 = (int) Math.round(worldToScreenX(quest.x()));
             int y2 = (int) Math.round(worldToScreenY(quest.y()));
 
-            for (String depId : quest.dependencies()) {
+            for (QuestDependency depRef : quest.dependencies()) {
+                if (depRef.hideLine()) {
+                    continue;
+                }
+                String depId = depRef.id();
                 Quest dep = snapshot.findQuest(depId).orElse(null);
                 if (dep == null) {
                     continue;
@@ -512,7 +736,11 @@ public final class QuestCanvasElement extends UIElement {
             return set;
         }
         set.add(focusId);
-        snapshot.findQuest(focusId).ifPresent(q -> set.addAll(q.dependencies()));
+        snapshot.findQuest(focusId).ifPresent(q -> {
+            for (QuestDependency dep : q.dependencies()) {
+                set.add(dep.id());
+            }
+        });
         set.addAll(snapshot.dependentsOf(focusId));
         return set;
     }
