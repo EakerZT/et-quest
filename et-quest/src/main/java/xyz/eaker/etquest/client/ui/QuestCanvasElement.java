@@ -470,7 +470,7 @@ public final class QuestCanvasElement extends UIElement {
         Quest hitQuest = findQuestAt(chapter, snapshot, state.teamData(), mx, my);
         if (hitQuest != null) {
             onSelectQuest.accept(hitQuest);
-            ensureNodeAvoidsRightEdge(hitQuest);
+            focusQuest(hitQuest, false);
             return;
         }
 

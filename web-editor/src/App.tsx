@@ -68,7 +68,17 @@ function normalizeChapter(ch: Chapter): Chapter {
       x: typeof q.x === 'number' && Number.isFinite(q.x) ? q.x : 0,
       y: typeof q.y === 'number' && Number.isFinite(q.y) ? q.y : 0,
       dependencies: normalizeDependencies(q.dependencies as unknown[]),
-      task_groups: q.task_groups ?? [],
+      task_groups: (q.task_groups ?? []).map((g) =>
+        g.type === 'et_quest:item'
+          ? {
+              ...g,
+              entries: (g.entries ?? []).map((e) => ({
+                ...e,
+                kind: e.kind ?? (e.fluid || e.fluid_tag ? 'fluid' : 'item'),
+              })),
+            }
+          : g
+      ),
       rewards: q.rewards ?? [],
     })),
   };

@@ -812,7 +812,7 @@ function ResourceEntryEditor({
   onChange: (e: ResourceEntry) => void;
   onRemove: () => void;
 }) {
-  const isItem = entry.kind === 'item';
+  const isItem = entry.kind !== 'fluid';
   const isTag = isItem ? !!entry.tag && !entry.item : !!entry.fluid_tag && !entry.fluid;
   const [compOpen, setCompOpen] = useState(!!entry.components && Object.keys(entry.components).length > 0);
   const [compText, setCompText] = useState(() =>
