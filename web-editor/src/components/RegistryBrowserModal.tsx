@@ -208,7 +208,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
                         title={`${entry.name ? entry.name + '\n' : ''}${entry.id}${comp ? '\n' + JSON.stringify(entry.components) : ''}`}
                         onClick={() => handlePick(entry.id, entry.name, entry.components)}
                       >
-                        <McIcon kind="item" id={entry.id} size={32} />
+                        <McIcon kind="item" id={entry.id} components={entry.components} size={32} />
                         <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
                         <span className="jiv-tile-id">
                           {comp ? (uiLang === 'zh' ? '含组件' : 'NBT') : entry.id}
@@ -264,7 +264,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
                           title={`${entry.name ? entry.name + '\n' : ''}${entry.id}${comp ? '\n' + JSON.stringify(entryComponents) : ''}`}
                           onClick={() => handlePick(entry.id, entry.name, entryComponents)}
                         >
-                          <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} size={32} />
+                          <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} components={entryComponents} size={32} />
                           <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
                           <span className="jiv-tile-id">{badge || entry.id}</span>
                         </button>
@@ -304,7 +304,7 @@ export function RegistryBrowserModal({ uiLang, kind, currentValue, onSelect, onC
                     title={`${entry.name ? entry.name + '\n' : ''}${entry.id}`}
                     onClick={() => handlePick(entry.id, entry.name, entry.components)}
                   >
-                    <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} size={32} />
+                    <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={entry.id} components={entry.components} size={32} />
                     <span className="jiv-tile-name">{entry.name || entry.id.split(':')[1] || entry.id}</span>
                     <span className="jiv-tile-id">{entry.id}</span>
                   </button>
@@ -363,11 +363,12 @@ interface ButtonProps {
   uiLang: UiLang;
   kind: RegistryKind;
   value: string;
+  components?: Record<string, unknown>;
   placeholder?: string;
   onChange: (value: string, components?: Record<string, unknown>) => void;
 }
 
-export function RegistryPickerButton({ uiLang, kind, value, placeholder, onChange }: ButtonProps) {
+export function RegistryPickerButton({ uiLang, kind, value, components, placeholder, onChange }: ButtonProps) {
   const [open, setOpen] = useState(false);
   const showIcon = kind === 'item' || kind === 'fluid';
 
@@ -379,7 +380,7 @@ export function RegistryPickerButton({ uiLang, kind, value, placeholder, onChang
         onClick={() => setOpen(true)}
         title={value || placeholder}
       >
-        {showIcon && <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={value} size={20} />}
+        {showIcon && <McIcon kind={kind === 'fluid' ? 'fluid' : 'item'} id={value} components={components} size={20} />}
         <span className="registry-trigger-text">
           {value || placeholder || (uiLang === 'zh' ? '点击搜索选择...' : 'Click to search...')}
         </span>

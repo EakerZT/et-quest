@@ -1,23 +1,30 @@
 import type { AllQuestOption, Chapter, PackSummary, RegistryEntry, ValidationResponse } from './types';
 
-export function itemIconUrl(itemId?: string): string | null {
+function appendComponentsQuery(url: string, components?: Record<string, unknown>): string {
+  if (!components || Object.keys(components).length === 0) return url;
+  return `${url}?components=${encodeURIComponent(JSON.stringify(components))}`;
+}
+
+export function itemIconUrl(itemId?: string, components?: Record<string, unknown>): string | null {
   if (!itemId) return null;
   const parts = itemId.includes(':') ? itemId.split(':', 2) : ['minecraft', itemId];
   if (!parts[0] || !parts[1]) return null;
-  return `/api/assets/icon/item/${encodeURIComponent(parts[0])}/${parts[1]
+  const base = `/api/assets/icon/item/${encodeURIComponent(parts[0])}/${parts[1]
     .split('/')
     .map(encodeURIComponent)
     .join('/')}`;
+  return appendComponentsQuery(base, components);
 }
 
-export function fluidIconUrl(fluidId?: string): string | null {
+export function fluidIconUrl(fluidId?: string, components?: Record<string, unknown>): string | null {
   if (!fluidId) return null;
   const parts = fluidId.includes(':') ? fluidId.split(':', 2) : ['minecraft', fluidId];
   if (!parts[0] || !parts[1]) return null;
-  return `/api/assets/icon/fluid/${encodeURIComponent(parts[0])}/${parts[1]
+  const base = `/api/assets/icon/fluid/${encodeURIComponent(parts[0])}/${parts[1]
     .split('/')
     .map(encodeURIComponent)
     .join('/')}`;
+  return appendComponentsQuery(base, components);
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {

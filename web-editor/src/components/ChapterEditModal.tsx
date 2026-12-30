@@ -136,6 +136,7 @@ export function ChapterEditModal({
                 uiLang={uiLang}
                 kind="item"
                 value={draft.icon?.item ?? ''}
+                components={draft.icon?.components}
                 onChange={(item, components) =>
                   setDraft({
                     ...draft,

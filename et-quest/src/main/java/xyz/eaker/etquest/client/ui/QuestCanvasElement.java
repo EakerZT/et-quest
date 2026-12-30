@@ -1,12 +1,18 @@
 package xyz.eaker.etquest.client.ui;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
+import net.minecraft.client.gui.screens.inventory.tooltip.DefaultTooltipPositioner;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Vector2i;
+import org.joml.Vector2ic;
 import xyz.eaker.etlib.api.ui.GuiGraphicsCanvas;
 import xyz.eaker.etlib.ui.core.Constraints;
 import xyz.eaker.etlib.ui.core.IUIEvent;
@@ -75,6 +81,8 @@ public final class QuestCanvasElement extends UIElement {
     private double targetCamX = 0.0;
     private double targetCamY = 0.0;
     private double zoom = 1.0;
+    private long lastRenderNanos = 0L;
+    private double lastCanvasCenterX = Double.NaN;
 
     private double lastMouseX = -1;
     private double lastMouseY = -1;
@@ -82,15 +90,11 @@ public final class QuestCanvasElement extends UIElement {
     private double dragDistance = 0.0;
     private String hoveredQuestId = null;
 
-    // Vanilla-style freezeable node tooltip state
+    // Native (Modern UI-compatible) pinned tooltip state, modeled after JIV's PinnedTooltipRenderer
     private String frozenTooltipQuestId = null;
-    private int frozenTooltipX = 0;
-    private int frozenTooltipY = 0;
-    private int lastTooltipX = 0;
-    private int lastTooltipY = 0;
-    private int lastTooltipW = 0;
-    private int lastTooltipH = 0;
-    private boolean lastTooltipVisible = false;
+    private int frozenAnchorX = 0;
+    private int frozenAnchorY = 0;
+    private PinnedTooltipPositioner frozenPositioner = null;
     private final List<TooltipDepHitbox> tooltipDepHitboxes = new ArrayList<>();
 
     private record TooltipDepHitbox(String questId, int x, int y, int w, int h) {
@@ -99,9 +103,113 @@ public final class QuestCanvasElement extends UIElement {
         }
     }
 
+    private record DepRow(String questId, String label, boolean done) {
+    }
+
+    /**
+     * Latches the tooltip's initial position computed by {@link DefaultTooltipPositioner}
+     * and records its screen bounds so mouse hover/clicks stay aligned with both vanilla and Modern UI.
+     */
+    private static final class PinnedTooltipPositioner implements ClientTooltipPositioner {
+        private static final int TOOLTIP_MARGIN = 4;
+
+        private Vector2i latchedPos;
+        private int areaX, areaY, areaW, areaH;
+        private boolean hasArea = false;
+
+        @Override
+        public Vector2ic positionTooltip(
+                int screenWidth,
+                int screenHeight,
+                int x,
+                int y,
+                int tooltipWidth,
+                int tooltipHeight
+        ) {
+            if (latchedPos == null) {
+                Vector2ic initial = DefaultTooltipPositioner.INSTANCE.positionTooltip(
+                        screenWidth, screenHeight, x, y, tooltipWidth, tooltipHeight
+                );
+                latchedPos = new Vector2i(initial);
+            }
+            areaX = latchedPos.x() - TOOLTIP_MARGIN;
+            areaY = latchedPos.y() - TOOLTIP_MARGIN;
+            areaW = tooltipWidth + TOOLTIP_MARGIN * 2;
+            areaH = tooltipHeight + TOOLTIP_MARGIN * 2;
+            hasArea = true;
+            return new Vector2i(latchedPos);
+        }
+
+        boolean hasArea() {
+            return hasArea;
+        }
+
+        boolean contains(double mx, double my, int pad) {
+            return hasArea
+                    && mx >= areaX - pad && mx < areaX + areaW + pad
+                    && my >= areaY - pad && my < areaY + areaH + pad;
+        }
+    }
+
+    /**
+     * Interactive {@link ClientTooltipComponent} rendering prerequisite quest rows inside a native tooltip.
+     * Records exact screen-space hitboxes during {@link #extractImage} so clicks work accurately under
+     * both vanilla tooltips and Modern UI's tooltip renderer.
+     */
+    private final class QuestDepsTooltipComponent implements ClientTooltipComponent {
+        private static final int LINE_HEIGHT = 10;
+        private static final int TOP_GAP = 1;
+        private static final int BOTTOM_GAP = 3;
+
+        private final List<DepRow> rows;
+        private final int mouseX;
+        private final int mouseY;
+
+        private QuestDepsTooltipComponent(List<DepRow> rows, int mouseX, int mouseY) {
+            this.rows = rows;
+            this.mouseX = mouseX;
+            this.mouseY = mouseY;
+        }
+
+        @Override
+        public int getHeight(Font font) {
+            return TOP_GAP + rows.size() * LINE_HEIGHT + BOTTOM_GAP;
+        }
+
+        @Override
+        public int getWidth(Font font) {
+            int maxW = 0;
+            for (DepRow row : rows) {
+                maxW = Math.max(maxW, font.width(row.label()));
+            }
+            return maxW;
+        }
+
+        @Override
+        public void extractImage(Font font, int x, int y, int w, int h, GuiGraphicsExtractor graphics) {
+            tooltipDepHitboxes.clear();
+            int rowW = Math.max(w, getWidth(font));
+            int curY = y + TOP_GAP;
+            for (DepRow row : rows) {
+                TooltipDepHitbox hitbox = new TooltipDepHitbox(row.questId(), x - 2, curY - 1, rowW + 4, LINE_HEIGHT);
+                tooltipDepHitboxes.add(hitbox);
+
+                boolean hovered = hitbox.contains(mouseX, mouseY);
+                if (hovered) {
+                    graphics.fill(hitbox.x(), hitbox.y(), hitbox.x() + hitbox.w(), hitbox.y() + hitbox.h(), 0x38FFFFFF);
+                }
+                int color = row.done()
+                        ? (hovered ? 0xFF88FF88 : 0xFF55FF55)
+                        : (hovered ? 0xFFFF8888 : 0xFFFF5555);
+                graphics.text(font, row.label(), x, curY, color, true);
+                curY += LINE_HEIGHT;
+            }
+        }
+    }
+
     public void clearFrozenTooltip() {
         this.frozenTooltipQuestId = null;
-        this.lastTooltipVisible = false;
+        this.frozenPositioner = null;
         this.tooltipDepHitboxes.clear();
     }
 
@@ -109,13 +217,15 @@ public final class QuestCanvasElement extends UIElement {
         return this.frozenTooltipQuestId != null;
     }
 
+    public boolean isMouseOverFrozenTooltip(double mx, double my) {
+        return frozenTooltipQuestId != null && frozenPositioner != null && frozenPositioner.contains(mx, my, 2);
+    }
+
     public boolean handleFrozenTooltipClick(double mx, double my, int button) {
-        if (frozenTooltipQuestId == null || !lastTooltipVisible) {
+        if (frozenTooltipQuestId == null || frozenPositioner == null || !frozenPositioner.hasArea()) {
             return false;
         }
-        boolean insideBox = mx >= lastTooltipX && mx < lastTooltipX + lastTooltipW
-                && my >= lastTooltipY && my < lastTooltipY + lastTooltipH;
-        if (insideBox) {
+        if (frozenPositioner.contains(mx, my, 2)) {
             if (button == 0) {
                 for (TooltipDepHitbox hitbox : tooltipDepHitboxes) {
                     if (hitbox.contains(mx, my)) {
@@ -157,9 +267,7 @@ public final class QuestCanvasElement extends UIElement {
             if (frozenQuest == null || frozenQuest.dependencies().isEmpty()) {
                 clearFrozenTooltip();
             } else if (!shiftDown) {
-                boolean insideBox = lastTooltipVisible
-                        && mouseX >= lastTooltipX - 2 && mouseX <= lastTooltipX + lastTooltipW + 2
-                        && mouseY >= lastTooltipY - 2 && mouseY <= lastTooltipY + lastTooltipH + 2;
+                boolean insideBox = frozenPositioner != null && frozenPositioner.contains(mouseX, mouseY, 4);
                 boolean stillOnNode = hovered != null && frozenTooltipQuestId.equals(hovered.id());
                 if (!insideBox && !stillOnNode) {
                     clearFrozenTooltip();
@@ -167,16 +275,16 @@ public final class QuestCanvasElement extends UIElement {
             }
         } else if (hovered != null && !hovered.dependencies().isEmpty() && shiftDown) {
             frozenTooltipQuestId = hovered.id();
-            frozenTooltipX = mouseX + 12;
-            frozenTooltipY = mouseY - 12;
+            frozenAnchorX = mouseX;
+            frozenAnchorY = mouseY;
+            frozenPositioner = new PinnedTooltipPositioner();
         }
 
-        boolean frozen = frozenTooltipQuestId != null;
+        boolean frozen = frozenTooltipQuestId != null && frozenPositioner != null;
         Quest activeQuest = frozen
                 ? snapshot.findQuest(frozenTooltipQuestId).orElse(null)
                 : hovered;
         if (activeQuest == null) {
-            lastTooltipVisible = false;
             tooltipDepHitboxes.clear();
             return;
         }
@@ -185,127 +293,73 @@ public final class QuestCanvasElement extends UIElement {
         if (title.isEmpty()) {
             title = activeQuest.id();
         }
+        Component titleComp = Component.literal(title).withStyle(ChatFormatting.WHITE);
 
         List<QuestDependency> deps = activeQuest.dependencies();
         boolean hasDeps = !deps.isEmpty();
 
-        String prereqHeader = null;
-        List<String> depLabels = new ArrayList<>();
-        List<Boolean> depDoneFlags = new ArrayList<>();
-        String hintLine = null;
-
-        int maxTextW = font.width(title);
-        if (hasDeps) {
-            boolean isOr = activeQuest.dependencyRequirement() == DependencyRequirement.ONE_COMPLETED
-                    || activeQuest.dependencyRequirement() == DependencyRequirement.ONE_STARTED;
-            String modeLabel = Component.translatable(
-                    isOr ? "et_quest.ui.tooltip.dep_mode.or" : "et_quest.ui.tooltip.dep_mode.and"
-            ).getString();
-            prereqHeader = Component.translatable("et_quest.ui.tooltip.prerequisites", modeLabel).getString();
-            maxTextW = Math.max(maxTextW, font.width(prereqHeader));
-
-            for (QuestDependency depRef : deps) {
-                Quest depQuest = snapshot.findQuest(depRef.id()).orElse(null);
-                String depName = depQuest != null ? depQuest.title().toComponent().getString() : depRef.id();
-                if (depName.isEmpty()) {
-                    depName = depRef.id();
+        if (!frozen) {
+            // Normal hover: submit purely through MC's native deferred tooltip pipeline
+            // so Modern UI and other tooltip mods take over rendering seamlessly.
+            tooltipDepHitboxes.clear();
+            List<Component> lines = new ArrayList<>();
+            lines.add(titleComp);
+            if (hasDeps) {
+                lines.add(buildPrereqHeaderComponent(activeQuest));
+                for (DepRow row : buildDepRows(deps, snapshot, team)) {
+                    lines.add(Component.literal(row.label())
+                            .withStyle(row.done() ? ChatFormatting.GREEN : ChatFormatting.RED));
                 }
-                String line = "- " + depName;
-                depLabels.add(line);
-                depDoneFlags.add(team.isQuestCompleted(depRef.id()));
-                maxTextW = Math.max(maxTextW, font.width(line));
+                lines.add(Component.translatable("et_quest.ui.tooltip.hold_shift")
+                        .withStyle(ChatFormatting.DARK_GRAY));
             }
-
-            hintLine = Component.translatable(
-                    frozen ? "et_quest.ui.tooltip.frozen_hint" : "et_quest.ui.tooltip.hold_shift"
-            ).getString();
-            maxTextW = Math.max(maxTextW, font.width(hintLine));
+            graphics.setComponentTooltipForNextFrame(font, lines, mouseX, mouseY);
+            return;
         }
 
-        int padX = 6;
-        int padY = 5;
-        int lineH = 10;
-        int boxW = maxTextW + padX * 2;
-        int boxH = padY * 2 + lineH;
-        if (hasDeps) {
-            boxH += 2 + lineH + deps.size() * lineH + 3 + lineH;
-        }
+        // Shift-frozen interactive tooltip: render through GuiGraphicsExtractor#tooltip with a pinned
+        // ClientTooltipPositioner and custom ClientTooltipComponent (exact same pattern as JIV),
+        // so Modern UI still owns the background/border/animation while prerequisite rows stay clickable.
+        List<DepRow> depRows = buildDepRows(deps, snapshot, team);
+        List<ClientTooltipComponent> components = new ArrayList<>(4);
+        components.add(ClientTooltipComponent.create(titleComp.getVisualOrderText()));
+        components.add(ClientTooltipComponent.create(buildPrereqHeaderComponent(activeQuest).getVisualOrderText()));
+        components.add(new QuestDepsTooltipComponent(depRows, mouseX, mouseY));
+        components.add(ClientTooltipComponent.create(
+                Component.translatable("et_quest.ui.tooltip.frozen_hint")
+                        .withStyle(ChatFormatting.AQUA)
+                        .getVisualOrderText()
+        ));
 
-        int tx;
-        int ty;
-        if (frozen) {
-            tx = Math.max(4, Math.min(screenW - boxW - 4, frozenTooltipX));
-            ty = Math.max(4, Math.min(screenH - boxH - 4, frozenTooltipY));
-            frozenTooltipX = tx;
-            frozenTooltipY = ty;
-        } else {
-            tx = mouseX + 12;
-            if (tx + boxW > screenW - 4) {
-                tx = mouseX - boxW - 12;
-            }
-            tx = Math.max(4, Math.min(screenW - boxW - 4, tx));
-            ty = Math.max(4, Math.min(screenH - boxH - 4, mouseY - 12));
-        }
-
-        lastTooltipX = tx;
-        lastTooltipY = ty;
-        lastTooltipW = boxW;
-        lastTooltipH = boxH;
-        lastTooltipVisible = true;
-        tooltipDepHitboxes.clear();
-
-        drawVanillaTooltipBox(graphics, tx, ty, boxW, boxH, frozen);
-
-        int curY = ty + padY;
-        graphics.text(font, title, tx + padX, curY, 0xFFFFFFFF, true);
-        curY += lineH;
-
-        if (hasDeps) {
-            curY += 2;
-            graphics.text(font, prereqHeader, tx + padX, curY, 0xFFCCCCCC, true);
-            curY += lineH;
-
-            for (int i = 0; i < deps.size(); i++) {
-                String depId = deps.get(i).id();
-                String label = depLabels.get(i);
-                boolean done = depDoneFlags.get(i);
-                int color = done ? 0xFF55FF55 : 0xFFFF5555;
-
-                TooltipDepHitbox hitbox = new TooltipDepHitbox(depId, tx + 3, curY - 1, boxW - 6, lineH);
-                tooltipDepHitboxes.add(hitbox);
-
-                if (frozen && hitbox.contains(mouseX, mouseY)) {
-                    graphics.fill(hitbox.x(), hitbox.y(), hitbox.x() + hitbox.w(), hitbox.y() + hitbox.h(), 0x38FFFFFF);
-                    color = done ? 0xFF88FF88 : 0xFFFF8888;
-                }
-                graphics.text(font, label, tx + padX, curY, color, true);
-                curY += lineH;
-            }
-
-            curY += 3;
-            graphics.text(font, hintLine, tx + padX, curY, frozen ? 0xFF88AAFF : 0xFF888888, true);
-        }
+        graphics.nextStratum();
+        graphics.tooltip(font, components, frozenAnchorX, frozenAnchorY, frozenPositioner, null, ItemStack.EMPTY);
     }
 
-    private static void drawVanillaTooltipBox(
-            GuiGraphicsExtractor graphics,
-            int x, int y, int w, int h,
-            boolean frozen
+    private static Component buildPrereqHeaderComponent(Quest quest) {
+        boolean isOr = quest.dependencyRequirement() == DependencyRequirement.ONE_COMPLETED
+                || quest.dependencyRequirement() == DependencyRequirement.ONE_STARTED;
+        String modeLabel = Component.translatable(
+                isOr ? "et_quest.ui.tooltip.dep_mode.or" : "et_quest.ui.tooltip.dep_mode.and"
+        ).getString();
+        return Component.translatable("et_quest.ui.tooltip.prerequisites", modeLabel)
+                .withStyle(ChatFormatting.GRAY);
+    }
+
+    private static List<DepRow> buildDepRows(
+            List<QuestDependency> deps,
+            QuestPackSnapshot snapshot,
+            QuestTeamData team
     ) {
-        int bg = 0xF0100010;
-        int borderTop = frozen ? 0xA07050FF : 0x505000FF;
-        int borderBottom = frozen ? 0xA03828AA : 0x5028007F;
-
-        // Vanilla cross-corner tooltip background
-        graphics.fill(x + 1, y, x + w - 1, y + 1, bg);
-        graphics.fill(x + 1, y + h - 1, x + w - 1, y + h, bg);
-        graphics.fill(x, y + 1, x + w, y + h - 1, bg);
-
-        // Vanilla purple gradient inner border
-        graphics.fill(x + 1, y + 1, x + w - 1, y + 2, borderTop);
-        graphics.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, borderBottom);
-        graphics.fillGradient(x + 1, y + 2, x + 2, y + h - 2, borderTop, borderBottom);
-        graphics.fillGradient(x + w - 2, y + 2, x + w - 1, y + h - 2, borderTop, borderBottom);
+        List<DepRow> rows = new ArrayList<>(deps.size());
+        for (QuestDependency depRef : deps) {
+            Quest depQuest = snapshot.findQuest(depRef.id()).orElse(null);
+            String depName = depQuest != null ? depQuest.title().toComponent().getString() : depRef.id();
+            if (depName.isEmpty()) {
+                depName = depRef.id();
+            }
+            rows.add(new DepRow(depRef.id(), "- " + depName, team.isQuestCompleted(depRef.id())));
+        }
+        return rows;
     }
 
     public QuestCanvasElement(
@@ -328,6 +382,8 @@ public final class QuestCanvasElement extends UIElement {
         if (chapter == null || chapter.quests().isEmpty()) {
             camX = targetCamX = 0.0;
             camY = targetCamY = 0.0;
+            lastCanvasCenterX = Double.NaN;
+            lastRenderNanos = System.nanoTime();
             return;
         }
         double sumX = 0.0;
@@ -340,6 +396,8 @@ public final class QuestCanvasElement extends UIElement {
         targetCamY = sumY / chapter.quests().size();
         camX = targetCamX;
         camY = targetCamY;
+        lastCanvasCenterX = Double.NaN;
+        lastRenderNanos = System.nanoTime();
     }
 
     public void focusQuest(Quest quest, boolean immediate) {
@@ -351,6 +409,8 @@ public final class QuestCanvasElement extends UIElement {
         if (immediate) {
             camX = targetCamX;
             camY = targetCamY;
+            lastCanvasCenterX = Double.NaN;
+            lastRenderNanos = System.nanoTime();
         }
     }
 
@@ -389,6 +449,8 @@ public final class QuestCanvasElement extends UIElement {
         this.camX = this.targetCamX = x;
         this.camY = this.targetCamY = y;
         this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+        this.lastCanvasCenterX = Double.NaN;
+        this.lastRenderNanos = System.nanoTime();
     }
 
     public void setMousePosition(double mx, double my) {
@@ -414,6 +476,8 @@ public final class QuestCanvasElement extends UIElement {
         targetCamY = (minY + maxY) * 0.5;
         camX = targetCamX;
         camY = targetCamY;
+        lastCanvasCenterX = Double.NaN;
+        lastRenderNanos = System.nanoTime();
         double spanX = Math.max(2.0, (maxX - minX) + 2.5);
         double spanY = Math.max(2.0, (maxY - minY) + 2.5);
         double zx = globalRect.width() / (spanX * WORLD_UNIT_PX);
@@ -428,10 +492,35 @@ public final class QuestCanvasElement extends UIElement {
         return new Size(Math.max(120, w), Math.max(120, h));
     }
 
-    @Override
-    protected void onTick() {
-        camX += (targetCamX - camX) * 0.25;
-        camY += (targetCamY - camY) * 0.25;
+    private void updateSmoothCamera() {
+        double centerX = globalRect.x() + globalRect.width() * 0.5;
+        if (!Double.isNaN(lastCanvasCenterX) && Math.abs(centerX - lastCanvasCenterX) > 0.5) {
+            // Keep the world visually anchored when the left sidebar or right drawer toggles,
+            // so the camera eases smoothly instead of jumping 100px in a single frame.
+            camX += (centerX - lastCanvasCenterX) / (WORLD_UNIT_PX * zoom);
+        }
+        lastCanvasCenterX = centerX;
+
+        long now = System.nanoTime();
+        if (lastRenderNanos != 0L) {
+            double dt = Math.min(0.1, (now - lastRenderNanos) / 1_000_000_000.0);
+            if (dt > 0.0) {
+                double alpha = 1.0 - Math.exp(-12.0 * dt);
+                double dx = targetCamX - camX;
+                double dy = targetCamY - camY;
+                if (Math.abs(dx) < 1e-4) {
+                    camX = targetCamX;
+                } else {
+                    camX += dx * alpha;
+                }
+                if (Math.abs(dy) < 1e-4) {
+                    camY = targetCamY;
+                } else {
+                    camY += dy * alpha;
+                }
+            }
+        }
+        lastRenderNanos = now;
     }
 
     @Override
@@ -509,6 +598,8 @@ public final class QuestCanvasElement extends UIElement {
 
     @Override
     protected void onRender(IUICanvas canvas) {
+        updateSmoothCamera();
+
         int x = globalRect.x();
         int y = globalRect.y();
         int w = globalRect.width();

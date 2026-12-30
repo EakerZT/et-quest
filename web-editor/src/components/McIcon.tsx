@@ -5,12 +5,13 @@ import { fluidIconUrl, itemIconUrl } from '../api';
 interface Props {
   kind?: 'item' | 'fluid';
   id?: string;
+  components?: Record<string, unknown>;
   size?: number;
 }
 
-export function McIcon({ kind = 'item', id, size = 20 }: Props) {
+export function McIcon({ kind = 'item', id, components, size = 20 }: Props) {
   const [failed, setFailed] = useState(false);
-  const url = kind === 'fluid' ? fluidIconUrl(id) : itemIconUrl(id);
+  const url = kind === 'fluid' ? fluidIconUrl(id, components) : itemIconUrl(id, components);
 
   useEffect(() => {
     setFailed(false);

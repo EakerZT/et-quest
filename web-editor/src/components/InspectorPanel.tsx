@@ -279,6 +279,7 @@ export function InspectorPanel({
             uiLang={uiLang}
             kind="item"
             value={quest.icon?.item ?? ''}
+            components={quest.icon?.components}
             placeholder={t(uiLang, 'searchRegistry')}
             onChange={(item, components) =>
               update({
@@ -905,6 +906,7 @@ function ResourceEntryEditor({
           uiLang={uiLang}
           kind={isItem ? (isTag ? 'item_tag' : 'item') : (isTag ? 'fluid_tag' : 'fluid')}
           value={isItem ? (isTag ? entry.tag ?? '' : entry.item ?? '') : (isTag ? entry.fluid_tag ?? '' : entry.fluid ?? '')}
+          components={entry.components}
           placeholder={t(uiLang, 'searchRegistry')}
           onChange={(val, components) => {
             if (isItem) {
@@ -1081,6 +1083,7 @@ function ItemRewardFields({
           uiLang={uiLang}
           kind="item"
           value={reward.item.id}
+          components={reward.item.components}
           placeholder={t(uiLang, 'searchRegistry')}
           onChange={(id, components) =>
             onChange({

@@ -145,7 +145,7 @@ public final class QuestEditorHttpServer {
                         RegistryQueryService.queryPlayerInventory(bridge.server()));
                 sendJson(exchange, 200, res);
             } else if ("GET".equals(method) && path.startsWith("/api/assets/icon/")) {
-                handleIconAsset(exchange, path);
+                handleIconAsset(exchange, path, query);
             } else if ("GET".equals(method) && "/api/lang".equals(path)) {
                 handleGetLang(exchange);
             } else if ("PUT".equals(method) && path.startsWith("/api/lang/")) {
@@ -177,8 +177,8 @@ public final class QuestEditorHttpServer {
         }
     }
 
-    private void handleIconAsset(HttpExchange exchange, String path) throws IOException {
-        // /api/assets/icon/item/<ns>/<path> or /api/assets/icon/fluid/<ns>/<path>
+    private void handleIconAsset(HttpExchange exchange, String path, Map<String, String> query) throws IOException {
+        // /api/assets/icon/item/<ns>/<path>[?components=<json>] or /api/assets/icon/fluid/<ns>/<path>
         String rest = path.substring("/api/assets/icon/".length());
         String[] parts = rest.split("/", 3);
         if (parts.length < 3) {
@@ -192,15 +192,29 @@ public final class QuestEditorHttpServer {
             sendError(exchange, 400, "INVALID_ICON_PATH", "Invalid icon path");
             return;
         }
+
+        String componentsJson = query.get("components");
+        String etag = "\"g" + iconAssets.cacheGeneration() + "\"";
+        String ifNoneMatch = exchange.getRequestHeaders().getFirst("If-None-Match");
+        if (etag.equals(ifNoneMatch)) {
+            exchange.getResponseHeaders().set("ETag", etag);
+            exchange.getResponseHeaders().set("Cache-Control", "public, max-age=60");
+            exchange.sendResponseHeaders(304, -1);
+            return;
+        }
+
+        MinecraftServer srv = bridge.server();
+        var registries = srv != null ? srv.registryAccess() : QuestManager.getInstance().registries();
         byte[] png = "fluid".equals(kind)
-                ? iconAssets.resolveFluidIcon(ns, assetPath)
-                : iconAssets.resolveItemIcon(ns, assetPath);
+                ? iconAssets.resolveFluidIcon(ns, assetPath, componentsJson, registries)
+                : iconAssets.resolveItemIcon(ns, assetPath, componentsJson, registries);
         if (png == null || png.length == 0) {
             exchange.sendResponseHeaders(404, -1);
             return;
         }
         exchange.getResponseHeaders().set("Content-Type", "image/png");
-        exchange.getResponseHeaders().set("Cache-Control", "public, max-age=3600");
+        exchange.getResponseHeaders().set("ETag", etag);
+        exchange.getResponseHeaders().set("Cache-Control", "public, max-age=60");
         exchange.sendResponseHeaders(200, png.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(png);

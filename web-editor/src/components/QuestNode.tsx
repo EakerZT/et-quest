@@ -23,23 +23,23 @@ export const QUEST_SHAPES = [
   'none',
 ] as const;
 
-function pickQuestIconItem(quest: Quest): string | undefined {
-  if (quest.icon?.item) return quest.icon.item;
+function pickQuestIcon(quest: Quest): { id: string; components?: Record<string, unknown> } {
+  if (quest.icon?.item) return { id: quest.icon.item, components: quest.icon.components };
   for (const group of quest.task_groups ?? []) {
     if (group.type === 'et_quest:item') {
       for (const entry of group.entries ?? []) {
         if (entry.kind === 'item' && entry.item) {
-          return entry.item;
+          return { id: entry.item, components: entry.components };
         }
       }
     }
   }
   for (const reward of quest.rewards ?? []) {
     if (reward.type === 'et_quest:item' && reward.item?.id) {
-      return reward.item.id;
+      return { id: reward.item.id, components: reward.item.components };
     }
   }
-  return 'minecraft:book';
+  return { id: 'minecraft:book' };
 }
 
 function renderShapeSvg(shape: string, selected: boolean) {
@@ -92,7 +92,7 @@ export function QuestNode({ id, data, selected }: NodeProps) {
   const nodeData = data as QuestNodeData;
   const quest = nodeData.quest;
   const title = nodeData.resolvedTitle || quest.title || quest.id;
-  const iconItem = pickQuestIconItem(quest);
+  const icon = pickQuestIcon(quest);
   const shape = quest.shape || nodeData.defaultShape || 'square';
   const committedScale = Number.isFinite(quest.size) && quest.size! > 0 ? quest.size! : 1.0;
 
@@ -165,7 +165,7 @@ export function QuestNode({ id, data, selected }: NodeProps) {
         {renderShapeSvg(shape, !!selected)}
       </svg>
       <div className="quest-icon-center">
-        <McIcon kind="item" id={iconItem} size={iconSize} />
+        <McIcon kind="item" id={icon.id} components={icon.components} size={iconSize} />
       </div>
 
       {selected && (

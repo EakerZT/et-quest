@@ -170,7 +170,8 @@ public final class QuestScreen extends ETScreen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        boolean suppressUnderlying = canvasElement != null && canvasElement.isMouseOverFrozenTooltip(mouseX, mouseY);
+        super.extractRenderState(graphics, suppressUnderlying ? -1 : mouseX, suppressUnderlying ? -1 : mouseY, partialTick);
         if (canvasElement != null) {
             canvasElement.renderTooltipOverlay(graphics, this.font, this.width, this.height, mouseX, mouseY);
         }
@@ -444,6 +445,7 @@ public final class QuestScreen extends ETScreen {
     private void jumpToQuest(String questId) {
         QuestPackSnapshot snapshot = ClientQuestState.getInstance().snapshot();
         snapshot.findChapterOfQuest(questId).ifPresent(ch -> {
+            boolean sameChapter = ch.id().equals(this.selectedChapterId);
             this.selectedChapterId = ch.id();
             this.selectedQuestId = questId;
             if (rightDrawerPanel != null) {
@@ -451,7 +453,7 @@ public final class QuestScreen extends ETScreen {
             }
             snapshot.findQuest(questId).ifPresent(q -> {
                 if (canvasElement != null) {
-                    canvasElement.focusQuest(q, false);
+                    canvasElement.focusQuest(q, !sameChapter);
                 }
             });
             refreshDynamicPanels();
