@@ -29,8 +29,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.fluids.FluidStack;
 import xyz.eaker.etquesteditor.ETQuestEditorMod;
@@ -59,7 +57,6 @@ import java.util.concurrent.Executors;
  *     falling back to the fluid's bucket item when necessary.</li>
  * </ul>
  */
-@OnlyIn(Dist.CLIENT)
 public final class ClientIconRenderer implements IconAssetService.ClientRenderer, AutoCloseable {
     private static final int SLOT_SIZE = 64;
     private static final int GRID_DIM = 4;
